@@ -197,7 +197,6 @@ local function open_diff(params, client_id, on_result, staged)
 	if tabnew_buf ~= original_buf and vim.api.nvim_buf_is_valid(tabnew_buf) then
 		pcall(vim.api.nvim_buf_delete, tabnew_buf, { force = true })
 	end
-	vim.cmd("diffthis")
 
 	vim.cmd("vsplit")
 	local new_buf = vim.api.nvim_create_buf(false, true)
@@ -221,6 +220,9 @@ local function open_diff(params, client_id, on_result, staged)
 			pcall(function() vim.bo[original_buf].filetype = ft end)
 		end
 	end
+	-- FileType hooks may set window-local folds. Enable diff in both panes
+	-- only after those hooks have configured the buffers.
+	vim.api.nvim_win_call(original_win, function() vim.cmd("diffthis") end)
 	vim.cmd("diffthis")
 	local new_win = vim.api.nvim_get_current_win()
 
