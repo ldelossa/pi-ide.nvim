@@ -32,31 +32,73 @@ local function send_result(co, result)
 	end)
 end
 
+local function set_text(buf, content)
+	local dos = content:find("\r\n", 1, true) and not content:gsub("\r\n", ""):find("\n", 1, true)
+	local eol = content:sub(-1) == "\n"
+	local lines = vim.split(dos and content:gsub("\r\n", "\n") or content, "\n", { plain = true })
+	if eol then lines[#lines] = nil end
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+	vim.bo[buf].fileformat = dos and "dos" or "unix"
+	vim.bo[buf].eol = eol
+	vim.bo[buf].modified = false
+end
+
+local function get_text(buf)
+	local separator = vim.bo[buf].fileformat == "dos" and "\r\n" or "\n"
+	local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+	return table.concat(lines, separator) .. (vim.bo[buf].eol and separator or "")
+end
+
+local function set_proposal(data, content)
+	set_text(data.new_buf, content)
+	data.proposal = content
+	data.proposal_view = get_text(data.new_buf)
+end
+
+local function dirty_file(path)
+	local target = vim.uv.fs_realpath(path) or path
+	for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+		if vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].buftype == "" and vim.bo[buf].modified then
+			local name = vim.api.nvim_buf_get_name(buf)
+			if name == path or vim.uv.fs_realpath(name) == target then return true end
+		end
+	end
+	return false
+end
+
+local function draft_text(data)
+	local text = get_text(data.new_buf)
+	return text == data.proposal_view and data.proposal or text
+end
+
+local function revision(buf)
+	return table.concat({ vim.api.nvim_buf_get_changedtick(buf), vim.bo[buf].fileformat, tostring(vim.bo[buf].eol) }, ":")
+end
+
 local function resolve_saved(tab_name)
 	local data = active[tab_name]
-	if not data or data.status ~= "pending" then return end
-	local lines = vim.api.nvim_buf_get_lines(data.new_buf, 0, -1, false)
-	local content = table.concat(lines, "\n")
-	if vim.bo[data.new_buf].eol then content = content .. "\n" end
+	if not data or data.status ~= "pending" then return false end
+	if data.staged and dirty_file(data.file_path) then
+		vim.notify("Save or discard unsaved changes in the original file before accepting the review.", vim.log.levels.WARN)
+		return false
+	end
 	data.status = "saved"
+	local text = draft_text(data)
 	pcall(function() vim.bo[data.new_buf].modified = false end)
-	send_result(data.co, {
-		content = { { type = "text", text = "FILE_SAVED" }, { type = "text", text = content } },
-	})
+	data.on_result("FILE_SAVED", text)
+	return true
 end
 
 local function resolve_rejected(tab_name)
 	local data = active[tab_name]
 	if not data or data.status ~= "pending" then return end
 	data.status = "rejected"
-	send_result(data.co, {
-		content = { { type = "text", text = "DIFF_REJECTED" }, { type = "text", text = tab_name } },
-	})
+	data.on_result("DIFF_REJECTED", tab_name)
 end
 
 local function setup_autocmds(tab_name)
 	local data = active[tab_name]
-	local group_name = "PiIdeDiff_" .. tab_name:gsub("[^%w_]", "_")
+	local group_name = "PiIdeDiff_" .. data.new_buf
 	local group = vim.api.nvim_create_augroup(group_name, { clear = true })
 	data.augroup = group
 
@@ -64,8 +106,7 @@ local function setup_autocmds(tab_name)
 		group = group,
 		buffer = data.new_buf,
 		callback = function()
-			resolve_saved(tab_name)
-			vim.schedule(function() M.cleanup(tab_name) end)
+			if resolve_saved(tab_name) then vim.schedule(function() M.cleanup(tab_name) end) end
 		end,
 	})
 
@@ -106,12 +147,11 @@ local function setup_autocmds(tab_name)
 	})
 end
 
-function M.open_blocking(params)
+local function open_diff(params, client_id, on_result, staged)
 	local tab_name = params.tab_name
 
 	if active[tab_name] then
-		resolve_rejected(tab_name)
-		M.cleanup(tab_name)
+		error({ code = -32602, message = "Diff tab already exists" })
 	end
 
 	if not find_main_editor_window() then
@@ -122,16 +162,36 @@ function M.open_blocking(params)
 	local tabpage = vim.api.nvim_get_current_tabpage()
 	local tabnew_buf = vim.api.nvim_get_current_buf()
 
+	local data = {
+		tabpage = tabpage,
+		client_id = client_id,
+		file_path = params.new_file_path,
+		status = "opening",
+		on_result = on_result,
+		staged = staged,
+	}
+	active[tab_name] = data
+
 	local old_exists = vim.fn.filereadable(params.old_file_path) == 1
-	if old_exists then
+	if staged then
+		local buf = vim.api.nvim_create_buf(false, true)
+		data.original_buf, data.original_ephemeral = buf, true
+		vim.b[buf].pi_ide_file_path = params.old_file_path
+		vim.api.nvim_buf_set_name(buf, params.old_file_path .. " [pi-original:" .. buf .. "]")
+		set_text(buf, params.old_file_contents)
+		vim.bo[buf].modifiable = false
+		vim.api.nvim_set_current_buf(buf)
+	elseif old_exists then
 		vim.cmd("edit " .. vim.fn.fnameescape(params.old_file_path))
 	else
-		local buf = vim.api.nvim_create_buf(true, false)
-		vim.api.nvim_buf_set_name(buf, params.old_file_path)
+		local buf = vim.api.nvim_create_buf(false, true)
+		data.original_buf, data.original_ephemeral = buf, true
+		vim.b[buf].pi_ide_file_path = params.old_file_path
 		vim.api.nvim_set_current_buf(buf)
 	end
 	local original_win = vim.api.nvim_get_current_win()
 	local original_buf = vim.api.nvim_get_current_buf()
+	data.original_win, data.original_buf = original_win, original_buf
 	-- :tabnew creates an empty unnamed buffer that lingers in the bufferlist.
 	-- Drop it now (skipped if :edit reused it as original_buf).
 	if tabnew_buf ~= original_buf and vim.api.nvim_buf_is_valid(tabnew_buf) then
@@ -141,13 +201,14 @@ function M.open_blocking(params)
 
 	vim.cmd("vsplit")
 	local new_buf = vim.api.nvim_create_buf(false, true)
-	vim.api.nvim_buf_set_name(new_buf, params.new_file_path .. " [pi-proposed]")
+	data.new_buf = new_buf
+	local name = params.new_file_path .. " [pi-proposed]"
+	if vim.fn.bufexists(name) == 1 then name = name .. " " .. new_buf end
+	vim.api.nvim_buf_set_name(new_buf, name)
+	vim.b[new_buf].pi_ide_file_path = params.new_file_path
 	vim.bo[new_buf].buftype = "acwrite"
 	vim.api.nvim_set_current_buf(new_buf)
-	local lines = vim.split(params.new_file_contents, "\n", { plain = true })
-	if lines[#lines] == "" then lines[#lines] = nil end
-	vim.api.nvim_buf_set_lines(new_buf, 0, -1, false, lines)
-	vim.bo[new_buf].modified = false
+	set_proposal(data, params.new_file_contents)
 	local ft = vim.bo[original_buf].filetype
 	if ft == nil or ft == "" then
 		ft = vim.filetype.match({ filename = params.new_file_path })
@@ -166,20 +227,60 @@ function M.open_blocking(params)
 	pcall(vim.api.nvim_set_option_value, "winfixbuf", true, { scope = "local", win = original_win })
 	pcall(vim.api.nvim_set_option_value, "winfixbuf", true, { scope = "local", win = new_win })
 
-	active[tab_name] = {
-		tabpage = tabpage,
-		new_buf = new_buf,
-		new_win = new_win,
-		original_win = original_win,
-		original_buf = original_buf,
-		original_existed = old_exists,
-		file_path = params.new_file_path,
-		status = "pending",
-		co = coroutine.running(),
-	}
+	data.new_win = new_win
 	setup_autocmds(tab_name)
+	data.status = "pending"
+end
 
+function M.open(params, client_id, on_result, staged)
+	local existed = active[params.tab_name] ~= nil
+	local ok, err = pcall(open_diff, params, client_id, on_result, staged)
+	if not ok then
+		if not existed then M.cleanup(params.tab_name) end
+		error(err)
+	end
+	return revision(active[params.tab_name].new_buf)
+end
+
+function M.open_blocking(params, client_id)
+	local co = coroutine.running()
+	M.open(params, client_id, function(status, text)
+		send_result(co, { content = { { type = "text", text = status }, { type = "text", text = text } } })
+	end, false)
 	return coroutine.yield()
+end
+
+local function owned_review(tab_name, client_id)
+	local data = active[tab_name]
+	if not data or data.client_id ~= client_id or not data.staged or data.status ~= "pending"
+		or not vim.api.nvim_win_is_valid(data.new_win) or not vim.api.nvim_buf_is_valid(data.new_buf) then
+		error({ code = -32602, message = "No open review with that ID" })
+	end
+	return data
+end
+
+function M.get_draft(tab_name, client_id)
+	local data = owned_review(tab_name, client_id)
+	return revision(data.new_buf), draft_text(data)
+end
+
+function M.update(tab_name, content, client_id, expected_revision)
+	local data = owned_review(tab_name, client_id)
+	local buf = data.new_buf
+	local current = revision(buf)
+	if expected_revision ~= nil then
+		if expected_revision ~= current then return "DIFF_STALE", current end
+	elseif vim.bo[buf].modified or get_text(buf) ~= data.proposal_view then
+		-- A staged client predating versioned reviews cannot confirm a stale edit.
+		error({ code = -32000, message = "The IDE proposal has unsaved editor changes. Update refused; accept them with :w or close the diff to discard them." })
+	end
+	vim.api.nvim_win_call(data.new_win, function()
+		local view = vim.fn.winsaveview()
+		set_proposal(data, content)
+		vim.cmd("diffupdate")
+		vim.fn.winrestview(view)
+	end)
+	return "DIFF_UPDATED", revision(buf)
 end
 
 function M.cleanup(tab_name)
@@ -205,7 +306,7 @@ function M.cleanup(tab_name)
 		pcall(vim.api.nvim_buf_delete, data.new_buf, { force = true })
 	end
 
-	if not data.original_existed and data.original_buf and vim.api.nvim_buf_is_valid(data.original_buf) then
+	if data.original_ephemeral and data.original_buf and vim.api.nvim_buf_is_valid(data.original_buf) then
 		pcall(vim.api.nvim_buf_delete, data.original_buf, { force = true })
 	end
 
@@ -221,10 +322,17 @@ function M.cleanup(tab_name)
 	end
 end
 
-function M.close_tab(tab_name)
+function M.close_tab(tab_name, client_id)
 	local data = active[tab_name]
-	if data and data.status == "pending" then resolve_rejected(tab_name) end
+	if not data or (client_id and data.client_id ~= client_id) then return end
+	if data.status == "pending" then resolve_rejected(tab_name) end
 	M.cleanup(tab_name)
+end
+
+function M.close_client(client_id)
+	for tab_name, data in pairs(active) do
+		if data.client_id == client_id then M.close_tab(tab_name, client_id) end
+	end
 end
 
 function M.close_all()

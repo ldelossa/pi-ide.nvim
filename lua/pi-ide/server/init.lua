@@ -60,6 +60,7 @@ function M.start(opts)
 		end,
 		on_disconnect = function(client, code, reason)
 			logger.debug("server", "client disconnected:", client.id, "(code:", code, ", reason:", reason or "N/A", ")")
+			vim.schedule(function() require("pi-ide.diff").close_client(client.id) end)
 		end,
 		on_error = function(error_msg) logger.error("server", "server error:", error_msg) end,
 	}

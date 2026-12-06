@@ -18,8 +18,8 @@ end
 
 local function require_params(params, keys)
 	for _, key in ipairs(keys) do
-		if not params[key] then
-			error({ code = ERR_INVALID_PARAMS, message = "Missing required parameter: " .. key })
+		if type(params[key]) ~= "string" then
+			error({ code = ERR_INVALID_PARAMS, message = "Expected a string for parameter: " .. key })
 		end
 	end
 end
@@ -43,29 +43,87 @@ end
 
 local tools = {}
 
+local diff_properties = {
+	old_file_path = { type = "string", description = "Path to existing file" },
+	new_file_path = { type = "string", description = "Path for the proposed file" },
+	new_file_contents = { type = "string", description = "Contents for the proposed version" },
+	tab_name = { type = "string", description = "Stable identifier for this diff" },
+}
+local diff_required = { "old_file_path", "new_file_path", "new_file_contents", "tab_name" }
+local review_properties = vim.tbl_extend("error", diff_properties, {
+	old_file_contents = { type = "string", description = "Snapshot for the original pane" },
+})
+local review_required = vim.list_extend(vim.deepcopy(diff_required), { "old_file_contents" })
+
+local function marker(...)
+	local content = {}
+	for _, text in ipairs({ ... }) do content[#content + 1] = { type = "text", text = text } end
+	return { content = content }
+end
+
 tools["openDiff"] = {
 	schema = {
 		description = "Open a diff view comparing existing file content with proposed content. Blocks until user saves (accept) or closes (reject).",
-		inputSchema = input_schema({
-			old_file_path = { type = "string", description = "Path to existing file" },
-			new_file_path = { type = "string", description = "Path for the proposed file" },
-			new_file_contents = { type = "string", description = "Contents for the proposed version" },
-			tab_name = { type = "string", description = "Stable identifier for this diff" },
-		}, { "old_file_path", "new_file_path", "new_file_contents", "tab_name" }),
+		inputSchema = input_schema(diff_properties, diff_required),
 	},
 	requires_coroutine = true,
-	handler = function(params)
-		require_params(params, { "old_file_path", "new_file_path", "new_file_contents", "tab_name" })
+	handler = function(params, client)
+		require_params(params, diff_required)
 		local co, is_main = coroutine.running()
 		if not co or is_main then
 			error({ code = ERR_INTERNAL, message = "openDiff must run in coroutine context" })
 		end
-		local ok, result = pcall(diff.open_blocking, params)
+		local ok, result = pcall(diff.open_blocking, params, client.id)
 		if not ok then
 			if type(result) == "table" and result.code then error(result) end
 			error({ code = ERR_INTERNAL, message = "Error opening diff", data = tostring(result) })
 		end
 		return result
+	end,
+}
+
+tools["openReview"] = {
+	schema = {
+		description = "Open a staged diff and return immediately. The decision is sent separately in review_resolved.",
+		inputSchema = input_schema(review_properties, review_required),
+	},
+	handler = function(params, client)
+		require_params(params, review_required)
+		local revision = diff.open(params, client.id, function(status, text)
+			local payload = { tab_name = params.tab_name, status = status }
+			if status == "FILE_SAVED" then payload.text = text end
+			vim.schedule(function() require("pi-ide.server.init").send_notification(client, "review_resolved", payload) end)
+		end, true)
+		return marker("DIFF_OPENED", revision)
+	end,
+}
+
+tools["getReviewDraft"] = {
+	schema = {
+		description = "Read the current review draft, including unsaved editor edits, and its revision token.",
+		inputSchema = input_schema({ tab_name = diff_properties.tab_name }, { "tab_name" }),
+	},
+	handler = function(params, client)
+		require_params(params, { "tab_name" })
+		local revision, text = diff.get_draft(params.tab_name, client.id)
+		return marker("DIFF_DRAFT", revision, text)
+	end,
+}
+
+tools["updateDiff"] = {
+	schema = {
+		description = "Replace the proposal in place if its revision is still current.",
+		inputSchema = input_schema({
+			tab_name = diff_properties.tab_name,
+			new_file_contents = diff_properties.new_file_contents,
+			expected_revision = { type = "string", description = "Opaque revision returned by the editor" },
+		}, { "tab_name", "new_file_contents" }),
+	},
+	handler = function(params, client)
+		require_params(params, { "tab_name", "new_file_contents" })
+		if params.expected_revision ~= nil then require_params(params, { "expected_revision" }) end
+		local status, revision = diff.update(params.tab_name, params.new_file_contents, client.id, params.expected_revision)
+		return marker(status, revision)
 	end,
 }
 
@@ -76,10 +134,10 @@ tools["close_tab"] = {
 			tab_name = { type = "string", description = "Identifier of the diff tab to close" },
 		}, { "tab_name" }),
 	},
-	handler = function(params)
+	handler = function(params, client)
 		require_params(params, { "tab_name" })
-		diff.close_tab(params.tab_name)
-		return { content = { { type = "text", text = "TAB_CLOSED" } } }
+		diff.close_tab(params.tab_name, client.id)
+		return marker("TAB_CLOSED")
 	end,
 }
 
@@ -187,7 +245,7 @@ function M.handle_invoke(client, params)
 	local input = params.arguments or {}
 
 	if tool.requires_coroutine then
-		local co = coroutine.create(function() return tool.handler(input) end)
+		local co = coroutine.create(function() return tool.handler(input, client) end)
 		local ok, result = coroutine.resume(co)
 		if coroutine.status(co) == "suspended" then
 			return { _deferred = true, coroutine = co, client = client }
@@ -195,7 +253,7 @@ function M.handle_invoke(client, params)
 		return wrap_pcall(ok, result)
 	end
 
-	return wrap_pcall(pcall(tool.handler, input))
+	return wrap_pcall(pcall(tool.handler, input, client))
 end
 
 return M

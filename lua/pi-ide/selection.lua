@@ -15,7 +15,7 @@ end
 local function current_selection()
 	local mode = vim.api.nvim_get_mode().mode
 	local bufnr = vim.api.nvim_get_current_buf()
-	local file_path = vim.api.nvim_buf_get_name(bufnr)
+	local file_path = vim.b[bufnr].pi_ide_file_path or vim.api.nvim_buf_get_name(bufnr)
 	if file_path == "" then return nil end
 
 	local is_visual = mode:sub(1, 1) == "v" or mode:sub(1, 1) == "V" or mode:sub(1, 1) == "\22"

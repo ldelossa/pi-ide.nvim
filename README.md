@@ -89,11 +89,17 @@ connection.
 
 ### Tools
 
-Four tools are exposed over `tools/call`:
+`openReview` - Open a staged diff and reply as soon as it is ready.
+The `review_resolved` notification tells the originating client when the user accepts or rejects it.
 
-`openDiff` - Open a diff tab between an existing file and proposed contents.
-The JSON-RPC response is held open until the user saves (accept) or closes the
-window (reject).
+`getReviewDraft` - Read the current proposal, including unsaved edits, and its revision token.
+
+`updateDiff` - Replace the proposal in an open review without changing its tab or windows.
+The expected revision must still be current, so updates cannot silently overwrite newer user edits.
+Legacy updates without a revision are refused if the proposal has user edits.
+
+`openDiff` - Legacy blocking diff RPC, including for Claude Code.
+The JSON-RPC response is held open until the user saves (accept) or closes the window (reject).
 
 `close_tab` - Close a previously opened diff tab by name.
 
@@ -104,16 +110,16 @@ all loaded buffers if no URI is given.
 
 ### Notifications
 
-The server pushes a single notification, `selection_changed`, on cursor
-movement, mode change, buffer entry, and text change. The notification is
+The server pushes `selection_changed` on cursor movement, mode change, buffer entry, and text change. The notification is
 debounced at 100ms to avoid flooding the client during rapid editing. The
 payload includes the current file, cursor position, and selected range and
 text if any.
 
 ### Diff Flow
 
-A diff opens in a new tabpage with the existing file on the left and the
-proposed contents on the right. Edit the right buffer freely, then save with
-`:w` to accept the change (optionally with your own edits applied), or close
-either window to reject. The plugin tears down the tabpage after the diff
-resolves.
+A diff opens in a new tabpage with the original contents on the left and the proposal on the right.
+Keep chatting with Pi while the diff is open; Pi can read your unsaved draft when you ask a question.
+If Pi's revision races with your own edit, Pi asks what to do before replacing your work.
+Edit the right buffer freely, then use `:w` to accept its contents, or close either window to reject.
+The companion client writes accepted changes to disk; Neovim does not write the proposed buffer directly.
+The plugin closes the tab when the review resolves or its client disconnects.

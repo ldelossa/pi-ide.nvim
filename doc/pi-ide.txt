@@ -95,7 +95,24 @@ the plugin appears as a standard IDE integration and discovery just works.
 ==============================================================================
 TOOLS                                                            *pi-ide-tools*
 
-Four tools are exposed over the MCP `tools/call` method.
+The MCP `tools/call` method supports staged reviews and legacy diffs.
+
+                                                          *pi-ide-openReview*
+`openReview`            Open a diff without holding the tool call open.
+                        The left pane shows the original snapshot. The
+                        right pane is the proposal. Keep chatting with Pi
+                        while the review is open. Use `:w` in the right
+                        pane to accept, or close the diff to reject. Pi
+                        writes accepted contents; Neovim does not.
+
+                                                      *pi-ide-getReviewDraft*
+`getReviewDraft`        Read the current proposal, including unsaved changes,
+                        and its revision token.
+
+                                                          *pi-ide-updateDiff*
+`updateDiff`            Revise the proposal in the same tab. An update based
+                        on an older draft asks for consent before replacing
+                        your changes. Disconnecting closes the review.
 
                                                             *pi-ide-openDiff*
 `openDiff`              Open a diff tab between an existing file and proposed
@@ -119,11 +136,12 @@ Four tools are exposed over the MCP `tools/call` method.
 ==============================================================================
 NOTIFICATIONS                                            *pi-ide-notifications*
 
-The server pushes a single notification, `selection_changed`, on cursor
-movement, mode change, buffer entry, and text change. The notification is
-debounced at 100ms to avoid flooding the client during rapid editing. The
-payload includes the current file, cursor position, and selected range and
-text if any.
+`selection_changed` reports the current file, cursor position, and selection
+on cursor movement, mode change, buffer entry, and text change. It is
+debounced at 100ms to avoid flooding the client during rapid editing.
+
+`review_resolved` tells the client that opened a staged review whether the
+user accepted or rejected it. On acceptance, it includes the final contents.
 
 ==============================================================================
 ARCHITECTURE                                              *pi-ide-architecture*
