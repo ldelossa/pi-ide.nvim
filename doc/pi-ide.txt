@@ -96,14 +96,15 @@ the plugin appears as a standard IDE integration and discovery just works.
 TOOLS                                                            *pi-ide-tools*
 
 The MCP `tools/call` method supports staged reviews and legacy diffs.
+Below 120 columns, the original opens above the proposal. At 120 columns
+or wider, the panes open side by side.
 
                                                           *pi-ide-openReview*
 `openReview`            Open a diff without holding the tool call open.
-                        The left pane shows the original snapshot. The
-                        right pane is the proposal. Keep chatting with Pi
-                        while the review is open. Use `:w` in the right
-                        pane to accept, or close the diff to reject. Pi
-                        writes accepted contents; Neovim does not.
+                        Keep chatting with Pi while the review is open.
+                        Use `:w` in the proposal pane to accept, or close
+                        the diff to reject. Pi writes accepted contents;
+                        Neovim does not.
 
                                                       *pi-ide-getReviewDraft*
 `getReviewDraft`        Read the current proposal, including unsaved changes,
@@ -116,9 +117,8 @@ The MCP `tools/call` method supports staged reviews and legacy diffs.
 
                                                             *pi-ide-openDiff*
 `openDiff`              Open a diff tab between an existing file and proposed
-                        contents. A new tabpage opens with the existing file
-                        on the left and the proposed contents on the right.
-                        Edit the right buffer freely, then save with `:w` to
+                        contents in a new tabpage.
+                        Edit the proposal buffer freely, then save with `:w` to
                         accept (optionally with your own edits applied), or
                         close either window to reject. The JSON-RPC response
                         is held open until the diff resolves.

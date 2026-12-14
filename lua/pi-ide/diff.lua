@@ -198,7 +198,7 @@ local function open_diff(params, client_id, on_result, staged)
 		pcall(vim.api.nvim_buf_delete, tabnew_buf, { force = true })
 	end
 
-	vim.cmd("vsplit")
+	vim.cmd(vim.o.columns < 120 and "belowright split" or "vsplit")
 	local new_buf = vim.api.nvim_create_buf(false, true)
 	data.new_buf = new_buf
 	local name = params.new_file_path .. " [pi-proposed]"

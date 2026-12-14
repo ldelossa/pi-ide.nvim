@@ -33,7 +33,13 @@ local function run()
 		end,
 	})
 
-	for _, mode in ipairs({ "versioned", "legacy" }) do
+	local cases = {
+		{ mode = "versioned", columns = 119, layout = "col" },
+		{ mode = "legacy", columns = 120, layout = "row" },
+	}
+	for _, case in ipairs(cases) do
+		local mode = case.mode
+		vim.o.columns = case.columns
 		local params = {
 			tab_name = mode,
 			old_file_path = path,
@@ -52,6 +58,12 @@ local function run()
 		vim.cmd("diffupdate")
 		local wins = api.nvim_tabpage_list_wins(0)
 		check_equal(#wins, 2, mode .. " pane count")
+		local layout = vim.fn.winlayout()
+		check_equal(layout[1], case.layout, mode .. " layout at " .. case.columns .. " columns")
+		if case.layout == "col" then
+			local bottom_buf = api.nvim_win_get_buf(layout[2][2][2])
+			check_equal(vim.bo[bottom_buf].buftype, "acwrite", mode .. " bottom pane is the proposal")
+		end
 		for _, win in ipairs(wins) do
 			local buf = api.nvim_win_get_buf(win)
 			local is_proposal = vim.bo[buf].buftype == "acwrite"

@@ -117,9 +117,10 @@ text if any.
 
 ### Diff Flow
 
-A diff opens in a new tabpage with the original contents on the left and the proposal on the right.
+A diff opens in a new tabpage with the original above the proposal when Neovim is narrower than 120 columns.
+At 120 columns or wider, the panes open side by side.
 Keep chatting with Pi while the diff is open; Pi can read your unsaved draft when you ask a question.
 If Pi's revision races with your own edit, Pi asks what to do before replacing your work.
-Edit the right buffer freely, then use `:w` to accept its contents, or close either window to reject.
+Edit the proposal buffer freely, then use `:w` to accept its contents, or close either window to reject.
 The companion client writes accepted changes to disk; Neovim does not write the proposed buffer directly.
 The plugin closes the tab when the review resolves or its client disconnects.
