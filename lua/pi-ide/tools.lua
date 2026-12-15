@@ -233,7 +233,7 @@ tools.startWalkthrough = {
 		description = "Start a user-paced walkthrough with an optional editor note at each stop.",
 		inputSchema = input_schema({
 			id = { type = "string" }, title = { type = "string" }, show_notes = { type = "boolean" },
-			stops = { type = "array", minItems = 1, maxItems = 20, items = input_schema(
+			stops = { type = "array", minItems = 1, maxItems = 100, items = input_schema(
 				vim.tbl_extend("error", location, { note = { type = "string" } }), { "path", "line", "note" }) },
 		}, { "id", "title", "show_notes", "stops" }),
 	},

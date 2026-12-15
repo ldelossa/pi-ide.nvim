@@ -1,5 +1,6 @@
 local M = {}
-local active, popup
+local active
+local peek = require("pi-ide.peek")
 
 local function fail(message)
 	error({ code = -32602, message = message })
@@ -27,18 +28,30 @@ local function validate(stop)
 	if vim.fn.fnamemodify(stop.path, ":p") ~= stop.path then fail("Expected an absolute, normalized path") end
 end
 
+local function replaceable(buf)
+	-- Interactive and navigation views that a reveal must never repurpose.
+	-- Start pages, dashboards, scratch buffers and normal file buffers (including
+	-- unnamed ones) are all safe to replace, so this list is deliberately short.
+	local PROTECTED_BUFTYPES = { terminal = true, quickfix = true, help = true, prompt = true }
+	return not PROTECTED_BUFTYPES[vim.bo[buf].buftype]
+end
+
 local function window()
 	local current = vim.api.nvim_get_current_win()
 	local function suitable(win)
 		local config = vim.api.nvim_win_get_config(win)
 		return config.relative == "" and not config.external and not vim.wo[win].diff
-			and vim.bo[vim.api.nvim_win_get_buf(win)].buftype == ""
+			and replaceable(vim.api.nvim_win_get_buf(win))
 	end
 	if suitable(current) then return current end
 	for _, win in ipairs(vim.api.nvim_list_wins()) do
 		if suitable(win) then return win end
 	end
-	fail("No normal editor window is available")
+	-- Only interactive or navigation views are open. Open a fresh window and
+	-- reveal there instead of clobbering a terminal, quickfix, help or prompt.
+	local ok, err = pcall(vim.cmd, "split")
+	if not ok then fail("No normal editor window is available" .. (err and (": " .. tostring(err)) or "")) end
+	return vim.api.nvim_get_current_win()
 end
 
 function M.reveal(stop)
@@ -66,51 +79,23 @@ function M.reveal(stop)
 end
 
 function M.dismiss()
-	if popup and vim.api.nvim_win_is_valid(popup) then pcall(vim.api.nvim_win_close, popup, true) end
-	popup = nil
-end
-
-local function show_note(win, stop, index, total)
-	local width = math.min(64, vim.api.nvim_win_get_width(win) - 4)
-	if width < 20 or vim.api.nvim_win_get_height(win) < 5 then return false end
-	local lines = { ("Stop %d/%d · :PiWalkNext / :PiWalkPrev"):format(index, total) }
-	local height = math.max(1, math.ceil(vim.fn.strdisplaywidth(lines[1]) / width))
-	for _, line in ipairs(vim.split(stop.note, "\n", { plain = true })) do
-		lines[#lines + 1] = line
-		height = height + math.max(1, math.ceil(vim.fn.strdisplaywidth(line) / width))
-	end
-	if height > math.min(10, vim.api.nvim_win_get_height(win) - 3) then return false end
-	local buf = vim.api.nvim_create_buf(false, true)
-	vim.bo[buf].bufhidden = "wipe"
-	vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-	vim.bo[buf].modifiable = false
-	local ok, result = pcall(vim.api.nvim_open_win, buf, false, {
-		relative = "win", win = win, bufpos = { stop.line - 1, 0 }, row = 1, col = 1,
-		width = width, height = height, focusable = false, style = "minimal", border = "rounded",
-	})
-	if not ok then
-		pcall(vim.api.nvim_buf_delete, buf, { force = true })
-		return false
-	end
-	popup = result
-	vim.wo[popup].wrap = true
-	return true
+	peek.close()
 end
 
 local function notify(tour, state)
 	require("pi-ide.server.init").send_notification(tour.client, "walkthrough_changed", state)
 end
 
+local jump
+
 local function enter(tour, index)
 	local stop = tour.stops[index]
 	local win = M.reveal(stop)
-	M.dismiss()
 	active = tour
 	tour.index = index
 	local shown = false
 	if tour.show_notes then
-		local ok, result = pcall(show_note, win, stop, index, #tour.stops)
-		shown = ok and result == true
+		shown = peek.show(win, tour, index, jump)
 	end
 	notify(tour, {
 		id = tour.id, title = tour.title, index = index, total = #tour.stops,
@@ -118,12 +103,32 @@ local function enter(tour, index)
 	})
 end
 
+jump = function(index)
+	local tour = active
+	if not tour then fail("No active walkthrough for this session") end
+	if not positive(index) or index < 1 or index > #tour.stops then fail("Stop index is out of range") end
+	enter(tour, index)
+	return true
+end
+
+M.jump = jump
+
+function M.peek(client)
+	local tour = active
+	if not tour or (client and client.id ~= tour.client.id) then fail("No active walkthrough for this session") end
+	if not tour.show_notes then fail("This walkthrough has no editor notes") end
+	local win = M.reveal(tour.stops[tour.index])
+	peek.show(win, tour, tour.index, jump)
+	peek.focus()
+	return true
+end
+
 function M.start(params, client)
 	if active and active.client.id ~= client.id then fail("Another Pi session owns the active walkthrough") end
 	if type(params.id) ~= "string" or params.id == "" or type(params.title) ~= "string" or params.title == ""
 		or #params.title > 180 or type(params.stops) ~= "table" or not vim.islist(params.stops)
-		or #params.stops < 1 or #params.stops > 20 or type(params.show_notes) ~= "boolean" then
-		fail("Invalid walkthrough: expected a title and 1–20 stops")
+		or #params.stops < 1 or #params.stops > 100 or type(params.show_notes) ~= "boolean" then
+		fail("Invalid walkthrough: expected a title and 1–100 stops")
 	end
 	for _, stop in ipairs(params.stops) do
 		validate(stop)

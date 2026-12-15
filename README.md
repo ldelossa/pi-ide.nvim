@@ -90,13 +90,21 @@ count, and lockfile path.
 Walkthrough commands work while a connected Pi session has a tour open:
 
 - `:PiWalkNext` and `:PiWalkPrev` move one stop.
-- `:PiWalkEnd` ends the walk. `:PiWalkDismiss` dismisses just the floating note.
+- `:PiWalkEnd` ends the walk. `:PiWalkDismiss` closes the peek overlay and
+  `:PiWalkPeek` reopens it at the current stop.
 - No keys are mapped by default. Map `<Plug>(PiWalkNext)`, `<Plug>(PiWalkPrev)`,
-  or `<Plug>(PiWalkEnd)` to your preferred keys.
+  `<Plug>(PiWalkEnd)`, or `<Plug>(PiWalkPeek)` to your preferred keys.
 
-Pi decides when to ask permission and whether to request a floating note. There
-is no Neovim-side policy to keep in sync. Notes never take focus; all visited
-stops are also available for recall in the Pi transcript.
+When Pi requests editor notes, a glance-style peek opens over the code window.
+The right pane lists every stop in the tour; the left pane shows the current
+stop's note. The overlay reserves space below the cursor and pushes the code
+down rather than covering it.
+
+Move through the list with `j`/`k` or the arrow keys, press `<CR>` to jump to
+the highlighted stop, and `<Esc>` or `q` to dismiss. Jumping re-anchors Pi's
+active stop so next and previous continue from there. Pi decides when to ask
+permission and whether to show the peek; there is no Neovim-side policy to keep
+in sync.
 
 ## Architecture
 
@@ -136,7 +144,7 @@ all loaded buffers if no URI is given.
 
 `startWalkthrough` and `navigateWalkthrough` - Start and navigate an ordered
 set of source locations with notes. The editor owns the current stop and can
-show a note when requested by Pi.
+show a peek overlay (a stop list plus the current note) when requested by Pi.
 
 `readEditorBuffer` - Read a bounded slice of an already-loaded ordinary file
 buffer. Returns unsaved text, a revision, and the modified flag without writing.

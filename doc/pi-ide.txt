@@ -84,7 +84,15 @@ Server and walkthrough commands are installed.
 `:PiWalkEnd`            End the active walkthrough.
 
                                                                *:PiWalkDismiss*
-`:PiWalkDismiss`        Dismiss the optional note without changing stops.
+`:PiWalkDismiss`        Close the peek overlay without changing stops.
+
+                                                                   *:PiWalkPeek*
+`:PiWalkPeek`           Reopen the peek overlay at the current stop.
+
+When Pi requests editor notes, a peek overlay lists every stop on the right and
+shows the current note on the left, pushing the code down instead of covering
+it. Use j/k or the arrow keys to move, <CR> to jump, and <Esc> or q to dismiss.
+`:PiWalkPeek` reopens it and moves focus to the stop list.
 
 Map <Plug>(PiWalkNext), <Plug>(PiWalkPrev), or <Plug>(PiWalkEnd) to your
 preferred keys. Pi settings control reveal permission and note placement.
