@@ -1,6 +1,7 @@
 local M = {}
 local active
 local peek = require("pi-ide.peek")
+local selection = require("pi-ide.selection")
 
 local function fail(message)
 	error({ code = -32602, message = message })
@@ -36,15 +37,19 @@ local function replaceable(buf)
 	return not PROTECTED_BUFTYPES[vim.bo[buf].buftype]
 end
 
-local function window()
-	local current = vim.api.nvim_get_current_win()
+local function window(target)
+	local current = peek.source_window(vim.api.nvim_get_current_win())
 	local function suitable(win)
 		local config = vim.api.nvim_win_get_config(win)
-		return config.relative == "" and not config.external and not vim.wo[win].diff
-			and replaceable(vim.api.nvim_win_get_buf(win))
+		local buf = vim.api.nvim_win_get_buf(win)
+		if config.relative ~= "" or config.external or vim.wo[win].diff or not replaceable(buf) then return false end
+		if buf == target then return true end
+		local hidden = vim.bo[buf].bufhidden
+		local can_hide = hidden == "hide" or (hidden == "" and vim.o.hidden)
+		return not vim.wo[win].winfixbuf and (not vim.bo[buf].modified or can_hide)
 	end
 	if suitable(current) then return current end
-	for _, win in ipairs(vim.api.nvim_list_wins()) do
+	for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
 		if suitable(win) then return win end
 	end
 	-- Only interactive or navigation views are open. Open a fresh window and
@@ -54,9 +59,8 @@ local function window()
 	return vim.api.nvim_get_current_win()
 end
 
-function M.reveal(stop)
+local function reveal(stop)
 	validate(stop)
-	local win = window()
 	local buf = M.find_buffer(stop.path)
 	if not buf then
 		if vim.fn.filereadable(stop.path) ~= 1 then fail("No readable file: " .. stop.path) end
@@ -71,10 +75,19 @@ function M.reveal(stop)
 		if byte < 128 or byte >= 192 then break end
 		col = col - 1
 	end
+	-- Validate the target before creating a fallback split.
+	local win = window(buf)
 	vim.api.nvim_win_set_buf(win, buf)
 	vim.api.nvim_set_current_win(win)
 	vim.api.nvim_win_set_cursor(win, { stop.line, col })
 	vim.api.nvim_win_call(win, function() vim.cmd("normal! zv") end)
+	return win
+end
+
+function M.reveal(stop)
+	local win = reveal(stop)
+	peek.close()
+	selection.update()
 	return win
 end
 
@@ -88,26 +101,37 @@ end
 
 local jump
 
-local function enter(tour, index)
+local function enter(tour, index, origin)
 	local stop = tour.stops[index]
-	local win = M.reveal(stop)
+	local focused = vim.api.nvim_get_current_win()
+	local in_peek = peek.source_window(focused) ~= focused
+	local ok, win = pcall(reveal, stop)
+	if not ok then
+		local reason = type(win) == "table" and win.message or tostring(win)
+		fail(("Stop %d: %s. Choose another stop explicitly with :PiWalkJump N."):format(index, reason))
+	end
 	active = tour
 	tour.index = index
 	local shown = false
 	if tour.show_notes then
-		shown = peek.show(win, tour, index, jump)
+		shown = peek.show(win, tour, jump)
+		if shown and in_peek and vim.api.nvim_win_is_valid(focused) then vim.api.nvim_set_current_win(focused) end
+	else
+		peek.close()
 	end
+	-- Publish the final source before Pi starts its next model request.
+	selection.update()
 	notify(tour, {
 		id = tour.id, title = tour.title, index = index, total = #tour.stops,
-		path = stop.path, line = stop.line, column = stop.column, note = stop.note, noteShown = shown,
+		path = stop.path, line = stop.line, column = stop.column, note = stop.note, noteShown = shown, origin = origin,
 	})
 end
 
-jump = function(index)
+jump = function(index, client)
 	local tour = active
-	if not tour then fail("No active walkthrough for this session") end
+	if not tour or (client and client.id ~= tour.client.id) then fail("No active walkthrough for this session") end
 	if not positive(index) or index < 1 or index > #tour.stops then fail("Stop index is out of range") end
-	enter(tour, index)
+	enter(tour, index, client and "pi" or "editor")
 	return true
 end
 
@@ -117,9 +141,10 @@ function M.peek(client)
 	local tour = active
 	if not tour or (client and client.id ~= tour.client.id) then fail("No active walkthrough for this session") end
 	if not tour.show_notes then fail("This walkthrough has no editor notes") end
-	local win = M.reveal(tour.stops[tour.index])
-	peek.show(win, tour, tour.index, jump)
+	local win = reveal(tour.stops[tour.index])
+	if not peek.show(win, tour, jump) then return false end
 	peek.focus()
+	selection.update()
 	return true
 end
 
@@ -136,7 +161,7 @@ function M.start(params, client)
 			fail("Each walkthrough stop needs a short note")
 		end
 	end
-	enter({ id = params.id, title = params.title, stops = params.stops, show_notes = params.show_notes, client = client }, 1)
+	enter({ id = params.id, title = params.title, stops = params.stops, show_notes = params.show_notes, client = client }, 1, "pi")
 end
 
 function M.move(action, client)
@@ -151,7 +176,7 @@ function M.move(action, client)
 	if action ~= "next" and action ~= "back" then fail("Expected next, back, or end") end
 	local index = tour.index + (action == "next" and 1 or -1)
 	if index < 1 or index > #tour.stops then return false end
-	enter(tour, index)
+	enter(tour, index, client and "pi" or "editor")
 	return true
 end
 

@@ -1,6 +1,7 @@
 local M = {}
 
 local diff = require("pi-ide.diff")
+local buffer_text = require("pi-ide.text")
 
 local ERR_INVALID_PARAMS = -32602
 local ERR_METHOD_NOT_FOUND = -32601
@@ -52,6 +53,7 @@ local diff_properties = {
 local diff_required = { "old_file_path", "new_file_path", "new_file_contents", "tab_name" }
 local review_properties = vim.tbl_extend("error", diff_properties, {
 	old_file_contents = { type = "string", description = "Snapshot for the original pane" },
+	refresh_after_save = { type = "boolean", description = "Client will acknowledge successful disk writes with refreshReview" },
 })
 local review_required = vim.list_extend(vim.deepcopy(diff_required), { "old_file_contents" })
 
@@ -95,6 +97,17 @@ tools["openReview"] = {
 			vim.schedule(function() require("pi-ide.server.init").send_notification(client, "review_resolved", payload) end)
 		end, true)
 		return marker("DIFF_OPENED", revision)
+	end,
+}
+
+tools.refreshReview = {
+	schema = {
+		description = "After a successful save, refresh the clean source of this connection's accepted review.",
+		inputSchema = input_schema({ tab_name = diff_properties.tab_name }, { "tab_name" }),
+	},
+	handler = function(params, client)
+		require_params(params, { "tab_name" })
+		return marker(diff.refresh(params.tab_name, client.id))
 	end,
 }
 
@@ -223,7 +236,6 @@ tools.revealFile = {
 	schema = { description = "Reveal a file position without changing walkthrough progress.", inputSchema = input_schema(location, { "path", "line" }) },
 	handler = function(params)
 		navigation.reveal(params)
-		navigation.dismiss()
 		return marker("FILE_REVEALED")
 	end,
 }
@@ -246,9 +258,13 @@ tools.startWalkthrough = {
 tools.navigateWalkthrough = {
 	schema = {
 		description = "Navigate the calling client's active walkthrough.",
-		inputSchema = input_schema({ action = { type = "string", enum = { "next", "back", "end" } } }, { "action" }),
+		inputSchema = input_schema({ action = { type = "string", enum = { "next", "back", "end", "jump" } }, index = positive_integer }, { "action" }),
 	},
 	handler = function(params, client)
+		if params.action == "jump" then
+			navigation.jump(params.index, client)
+			return marker("WALKTHROUGH_MOVED")
+		end
 		return marker(navigation.move(params.action, client) and "WALKTHROUGH_MOVED" or "WALKTHROUGH_BOUNDARY")
 	end,
 }
@@ -256,7 +272,10 @@ tools.navigateWalkthrough = {
 tools.readEditorBuffer = {
 	schema = {
 		description = "Read a loaded ordinary file buffer, including unsaved edits. Never loads or saves a file.",
-		inputSchema = input_schema({ path = path_schema, offset = positive_integer, limit = positive_integer }, { "path" }),
+		inputSchema = input_schema({
+			path = path_schema, offset = positive_integer, limit = positive_integer,
+			continuation = { type = "string", description = "Opaque token for the remainder of a clipped line" },
+		}, { "path" }),
 	},
 	handler = function(params)
 		require_params(params, { "path" })
@@ -268,29 +287,47 @@ tools.readEditorBuffer = {
 			error({ code = ERR_INVALID_PARAMS, message = "Offset and limit must be positive integers" })
 		end
 		local total = vim.api.nvim_buf_line_count(buf)
+		local revision = table.concat({ buf, vim.api.nvim_buf_get_changedtick(buf), tostring(vim.bo[buf].eol) }, ":")
+		local skip = 0
+		if params.continuation ~= nil then
+			local token = params.continuation
+			local rev, row, bytes
+			if type(token) == "string" then rev, row, bytes = token:match("^(.+):(%d+):(%d+)$") end
+			start, skip = tonumber(row), tonumber(bytes)
+			if rev ~= revision or params.offset or start < 1 or start > total or skip < 1 then
+				error({ code = ERR_INVALID_PARAMS, message = "Invalid or stale continuation; restart the buffer read without a token" })
+			end
+		end
 		local last = math.min(total, start + math.min(limit, 200) - 1)
-		local out, bytes, clipped = {}, 0, false
+		local out, bytes, continuation = {}, 0, nil
 		if start <= last then
 			for line = start, last do
 				local text = vim.api.nvim_buf_get_lines(buf, line - 1, line, false)[1]
+				if line == start and skip > 0 then
+					local byte = skip < #text and text:byte(skip + 1)
+					if not byte or (byte >= 128 and byte < 192) then
+						error({ code = ERR_INVALID_PARAMS, message = "Invalid byte position in continuation" })
+					end
+					text = text:sub(skip + 1)
+				end
 				if bytes + #text + 1 > 16000 then
 					if #out > 0 then break end
-					local n = 15999
-					while n > 0 and text:byte(n + 1) >= 128 and text:byte(n + 1) < 192 do n = n - 1 end
-					text, clipped = text:sub(1, n), true
+					text = buffer_text.prefix(text, 15999)
+					continuation = table.concat({ revision, line, skip + #text }, ":")
 				end
 				bytes = bytes + #text + 1
 				out[#out + 1] = text
-				if clipped then break end
+				if continuation then break end
 			end
 		end
 		local next_offset = start + #out
 		-- Complete pages concatenate without losing the newline at the boundary.
-		local newline = #out > 0 and not clipped and (next_offset <= total or vim.bo[buf].eol)
+		local empty = out[1] == "" and buffer_text.is_empty(buf)
+		local newline = #out > 0 and not empty and not continuation and (next_offset <= total or vim.bo[buf].eol)
 		return marker(vim.json.encode({
 			path = vim.api.nvim_buf_get_name(buf), modified = vim.bo[buf].modified,
-			revision = tostring(vim.api.nvim_buf_get_changedtick(buf)), offset = start, totalLines = total,
-			nextOffset = next_offset <= total and next_offset or nil, clippedLine = clipped,
+			revision = revision, offset = start, totalLines = total, continuation = continuation,
+			nextOffset = next_offset <= total and next_offset or nil, clippedLine = continuation ~= nil,
 			text = table.concat(out, "\n") .. (newline and "\n" or ""),
 		}))
 	end,

@@ -13,43 +13,38 @@ local function cancel_timer()
 end
 
 local function current_selection()
-	local mode = vim.api.nvim_get_mode().mode
-	local bufnr = vim.api.nvim_get_current_buf()
+	-- While a walkthrough pane has focus the relevant file is its source.
+	local current = vim.api.nvim_get_current_win()
+	local win = require("pi-ide.peek").source_window(current)
+	local mode = current == win and vim.api.nvim_get_mode().mode:sub(1, 1) or "n"
+	local bufnr = vim.api.nvim_win_get_buf(win)
 	local file_path = vim.b[bufnr].pi_ide_file_path or vim.api.nvim_buf_get_name(bufnr)
 	if file_path == "" then return nil end
 	local modified
 	if vim.bo[bufnr].buftype == "" then modified = vim.bo[bufnr].modified end
 
-	local is_visual = mode:sub(1, 1) == "v" or mode:sub(1, 1) == "V" or mode:sub(1, 1) == "\22"
-
-	if is_visual then
-		local s = vim.fn.getpos("v")
-		local e = vim.fn.getpos(".")
-		if s[2] > e[2] or (s[2] == e[2] and s[3] > e[3]) then
-			s, e = e, s
+	if mode == "v" or mode == "V" or mode == "\22" then
+		-- Neovim resolves reversed, linewise, rectangular and exclusive
+		-- selections, including the complete last multibyte character.
+		local a, b = vim.fn.getpos("v"), vim.fn.getpos(".")
+		local opts = { type = mode, exclusive = vim.o.selection == "exclusive" }
+		local region = vim.fn.getregionpos(a, b, opts)
+		if #region > 0 then
+			local first, last = region[1][1], region[#region][2]
+			return {
+				text = table.concat(vim.fn.getregion(a, b, opts), "\n"),
+				filePath = file_path,
+				modified = modified,
+				selection = {
+					start = { line = first[2] - 1, character = math.max(0, first[3] - 1) },
+					["end"] = { line = last[2] - 1, character = last[3] },
+					isEmpty = false,
+				},
+			}
 		end
-		local start_line = s[2] - 1
-		local start_col = s[3] - 1
-		local end_line = e[2] - 1
-		local end_col = e[3]
-		local lines = {}
-		local ok = pcall(function()
-			lines = vim.api.nvim_buf_get_text(bufnr, start_line, start_col, end_line, end_col, {})
-		end)
-		if not ok then lines = {} end
-		return {
-			text = table.concat(lines, "\n"),
-			filePath = file_path,
-			modified = modified,
-			selection = {
-				start = { line = start_line, character = start_col },
-				["end"] = { line = end_line, character = end_col },
-				isEmpty = false,
-			},
-		}
 	end
 
-	local cursor = vim.api.nvim_win_get_cursor(0)
+	local cursor = vim.api.nvim_win_get_cursor(win)
 	local line = cursor[1] - 1
 	local char = cursor[2]
 	return {
@@ -69,7 +64,7 @@ local function selection_changed(a, b)
 	if not b then return true end
 	if a.filePath ~= b.filePath or a.text ~= b.text or a.modified ~= b.modified then return true end
 	local s1, s2 = a.selection, b.selection
-	return s1.start.line ~= s2.start.line
+	return s1.isEmpty ~= s2.isEmpty or s1.start.line ~= s2.start.line
 		or s1.start.character ~= s2.start.character
 		or s1["end"].line ~= s2["end"].line
 		or s1["end"].character ~= s2["end"].character
@@ -100,10 +95,9 @@ function M.setup(server)
 	vim.api.nvim_create_autocmd("OptionSet", { group = state.augroup, pattern = "modified", callback = debounced_update })
 end
 
---- Return the last known selection state. Before the first editor autocmd,
---- capture it directly so a newly initialized client always receives context.
+--- Do not initialize a new client with a previous window's debounced state.
 function M.get_current()
-	return state.latest or current_selection()
+	return current_selection()
 end
 
 function M.disable()

@@ -17,6 +17,10 @@ for name, action in pairs({ PiWalkNext = "next", PiWalkPrev = "back", PiWalkEnd 
 	vim.api.nvim_create_user_command(name, move, {})
 	vim.keymap.set("n", "<Plug>(" .. name .. ")", move, { desc = "Pi walkthrough: " .. action })
 end
+vim.api.nvim_create_user_command("PiWalkJump", function(opts)
+	local ok, err = pcall(require("pi-ide.navigation").jump, tonumber(opts.args))
+	if not ok then vim.notify(type(err) == "table" and err.message or tostring(err), vim.log.levels.WARN) end
+end, { nargs = 1 })
 vim.api.nvim_create_user_command("PiWalkDismiss", function() require("pi-ide.navigation").dismiss() end, {})
 local function peek()
 	local ok, result = pcall(require("pi-ide.navigation").peek)

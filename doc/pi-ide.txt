@@ -80,7 +80,11 @@ Server and walkthrough commands are installed.
                                                                   *:PiWalkPrev*
 `:PiWalkPrev`           Move to the previous stop.
 
-                                                                   *:PiWalkEnd*
+                                                                  *:PiWalkJump*
+`:PiWalkJump {N}`       Jump to stop N. A missing location never advances
+                        the tour automatically.
+
+                                                                  *:PiWalkEnd*
 `:PiWalkEnd`            End the active walkthrough.
 
                                                                *:PiWalkDismiss*
@@ -91,7 +95,19 @@ Server and walkthrough commands are installed.
 
 When Pi requests editor notes, a peek overlay lists every stop on the right and
 shows the current note on the left, pushing the code down instead of covering
-it. Use j/k or the arrow keys to move, <CR> to jump, and <Esc> or q to dismiss.
+it. The referenced source line stays highlighted above the peek.
+The peek uses the full editor width in narrow splits.
+If there is not enough room, the note remains in Pi.
+
+List:    j/k or arrows     Jump immediately and ask Pi to explain the stop.
+         CTRL-U / CTRL-D   Scroll the note without leaving the list.
+         <Esc>, <CR>, o    Return to the current source location.
+Note:    <Esc>             Return to the list.
+Either:  <leader>l         Switch between the note and list.
+         <Tab> / <S-Tab>   Next / previous stop.
+         q or Q            Dismiss the peek without ending the tour.
+
+A separate reveal dismisses the peek without advancing the tour.
 `:PiWalkPeek` reopens it and moves focus to the stop list.
 
 Map <Plug>(PiWalkNext), <Plug>(PiWalkPrev), or <Plug>(PiWalkEnd) to your
@@ -129,6 +145,10 @@ or wider, the panes open side by side.
                         the diff to reject. Pi writes accepted contents;
                         Neovim does not.
 
+                                                       *pi-ide-refreshReview*
+`refreshReview`         Refresh a clean, unchanged source buffer after Pi
+                        confirms the accepted review was written to disk.
+
                                                       *pi-ide-getReviewDraft*
 `getReviewDraft`        Read the current proposal, including unsaved changes,
                         and its revision token.
@@ -160,8 +180,14 @@ or wider, the panes open side by side.
 `startWalkthrough`      Start a user-paced tour and open its first stop.
 `navigateWalkthrough`   Move or end the calling client's active tour.
 `readEditorBuffer`      Read a loaded normal buffer, including unsaved edits.
+                        Use continuation instead of offset for a clipped line.
 `lspRequest`            Query an attached LSP client. Proposed edits are
                         returned to Pi for review and never applied directly.
+                        For local locations, navigationTargets maps raw range
+                        pointers to 1-based lines and UTF-8 byte columns for
+                        reveals and walkthroughs. Unverified columns are omitted.
+                        Live buffers take precedence over bounded disk reads.
+                        Raw LSP ranges retain their server encoding.
                         The servers operation reports initializing, indexing,
                         ready or unknown. Unknown is not a readiness guarantee.
                         Pi can wait for status using lsp_wait_ready without

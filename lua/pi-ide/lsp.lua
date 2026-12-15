@@ -1,6 +1,8 @@
 local M = {}
 local find_buffer = require("pi-ide.navigation").find_buffer
 local describe = require("pi-ide.readiness").describe
+local prefix = require("pi-ide.text").prefix
+local targets = require("pi-ide.navigation_targets")
 
 local ERR = -32602
 local TIMEOUT_MS = 4500
@@ -194,7 +196,7 @@ local function remember(owner, buf, client, tick, value)
 	for i = 1, math.min(count, 60) do
 		local action = value[i]
 		if type(action) == "table" and type(action.title) == "string" then
-			local item = { title = action.title:sub(1, 300), kind = action.kind, isPreferred = action.isPreferred }
+			local item = { title = prefix(action.title, 300), kind = action.kind, isPreferred = action.isPreferred }
 			if action.disabled then item.unavailable = "Disabled by the language server"
 			elseif action.command then item.unavailable = "Server commands are not executed"
 			elseif not action.edit and not client:supports_method("codeAction/resolve", buf) then item.unavailable = "No reviewable edit"
@@ -209,11 +211,22 @@ local function remember(owner, buf, client, tick, value)
 	return { actions = out, truncated = count > 60 }
 end
 
-local function shape(result, encoding, server, incomplete)
+local function shape(result, encoding, server, incomplete, operation, source_uri)
 	local out = { server = server, positionEncoding = encoding, result = result }
 	if incomplete then out.retryable = true end
-	local text = vim.json.encode(out)
-	if #text <= MAX_RESULT then return text end
+	local function encode()
+		local raw = vim.json.encode(out)
+		if #raw > MAX_RESULT then return nil end
+		-- Normalize only the final, bounded result. Keep edits and the raw
+		-- response independent of optional target lookup failures.
+		if not operation then return raw end
+		local ok = pcall(targets.attach, out, operation, source_uri, MAX_RESULT - #raw)
+		if not ok or not (out.navigationTargets or out.navigationTargetsTruncated) then return raw end
+		local enriched = vim.json.encode(out)
+		return #enriched <= MAX_RESULT and enriched or raw
+	end
+	local text = encode()
+	if text then return text end
 	local list = type(result) == "table" and (vim.islist(result) and result or result.items)
 	if type(list) == "table" and vim.islist(list) and #list > 0 then
 		local size = #list
@@ -223,8 +236,8 @@ local function shape(result, encoding, server, incomplete)
 			if list ~= result then
 				out.result = vim.tbl_extend("force", result, { items = partial })
 			end
-			text = vim.json.encode(out)
-			if #text <= MAX_RESULT then return text end
+			text = encode()
+			if text then return text end
 		end
 	end
 	-- Never truncate a stageable edit. A partial edit must not be applied.
@@ -280,7 +293,8 @@ function M.invoke(input, owner, done)
 	local encoding = client.offset_encoding or "utf-16"
 	local tick = vim.api.nvim_buf_get_changedtick(buf)
 	local snapshot = editing and source_snapshot(input.path, buf)
-	local params = { textDocument = { uri = vim.uri_from_bufnr(buf) } }
+	local source_uri = vim.uri_from_bufnr(buf)
+	local params = { textDocument = { uri = source_uri } }
 	if def[2] == "position" then params.position = position(buf, input.line, input.column, encoding) end
 	if def[2] == "range" then params.range = make_range(buf, input, encoding) end
 	if def[2] == "workspace" then
@@ -346,7 +360,7 @@ function M.invoke(input, owner, done)
 	local function deliver(value)
 		local current = describe(client)
 		finish(true, shape(value == nil and vim.NIL or value, encoding, current,
-			initial.readiness == "indexing" or current.readiness == "indexing"))
+			initial.readiness == "indexing" or current.readiness == "indexing", not editing and operation or nil, source_uri))
 	end
 	local function deliver_edit(edit)
 		deliver(reviewable(edit, operation, input.path, buf, snapshot))
@@ -375,6 +389,7 @@ function M.invoke(input, owner, done)
 				end
 				local item = items[input.item or 1]
 				if not item then fail("Hierarchy item index is out of range") end
+				if operation == "outgoing_calls" then source_uri = item.uri end
 				send(def[3], { item = item }, deliver)
 			end)
 		elseif operation == "code_actions" then

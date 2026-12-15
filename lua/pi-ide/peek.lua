@@ -1,283 +1,308 @@
--- Pi walkthrough peek: a glance-style two-pane overlay.
---
--- The right pane lists every stop in the active walkthrough; the left pane
--- shows the selected stop's note. The overlay floats over the code window and
--- reserves vertical space with a window-local namespace plus a `virt_lines`
--- extmark, pushing the code down instead of covering it.
+-- Glance-style walkthrough. The source window owns the anchor, not the
+-- focused float. An instance belongs to exactly one tour and source window.
 local M = {}
+local current
+local api = vim.api
+local layout_ns = api.nvim_create_namespace("pi-ide-peek")
+local highlight_ns = api.nvim_create_namespace("pi-ide-peek-hl")
+local MAX_HEIGHT = 25
 
-local LIST_WIDTH_FRACTION = 0.34
-local MAX_HEIGHT = 20
-
-local LIST_WINHL = "Normal:GlanceListNormal,CursorLine:GlanceListCursorLine,EndOfBuffer:GlanceListEndOfBuffer"
-local NOTE_WINHL = "Normal:GlancePreviewNormal,CursorLine:GlancePreviewCursorLine,EndOfBuffer:GlancePreviewEndOfBuffer"
-
-local state = {
-	open = false,
-	ns = nil,
-	parent = nil,
-	bufnr = nil,
-	list_win = nil,
-	note_win = nil,
-	list_buf = nil,
-	note_buf = nil,
-	tour = nil,
-	on_jump = nil,
-	augroup = nil,
-}
-
-local function fail(message)
-	error({ code = -32602, message = message })
+local function clear_marks(view)
+	if view.buf and api.nvim_buf_is_valid(view.buf) then
+		api.nvim_buf_clear_namespace(view.buf, layout_ns, 0, -1)
+		api.nvim_buf_clear_namespace(view.buf, highlight_ns, 0, -1)
+	end
+	view.buf = nil
 end
 
--- Number of display rows the note occupies when wrapped to `width`.
-local function note_height(tour, index, width)
-	local stop = tour.stops[index]
-	local lines = { ("Stop %d/%d · %s"):format(index, #tour.stops, tour.title) }
-	for _, line in ipairs(vim.split(stop.note, "\n", { plain = true })) do
-		lines[#lines + 1] = line
+local function reserve(view, row, height)
+	local lines = {}
+	for i = 1, height do lines[i] = { { "", "NonText" } } end
+	view.buf = api.nvim_win_get_buf(view.parent)
+	for _, ns in ipairs({ layout_ns, highlight_ns }) do
+		api.nvim__ns_set(ns, { wins = { view.parent } })
 	end
-	local height = 0
-	for _, line in ipairs(lines) do
-		height = height + math.max(1, math.ceil(vim.fn.strdisplaywidth(line) / math.max(1, width)))
-	end
-	return height
+	api.nvim_buf_set_extmark(view.buf, layout_ns, row, 0, { virt_lines = lines })
+	api.nvim_buf_set_extmark(view.buf, highlight_ns, row, 0, { line_hl_group = "CursorLine" })
 end
 
-local function note_text(tour, index)
-	local stop = tour.stops[index]
-	local out = { ("Stop %d/%d · %s"):format(index, #tour.stops, tour.title) }
-	for _, line in ipairs(vim.split(stop.note, "\n", { plain = true })) do
-		out[#out + 1] = line
-	end
-	return out
-end
+local function anchor(win, limit)
+	return api.nvim_win_call(win, function()
+		local cursor = api.nvim_win_get_cursor(win)
+		-- screenpos() can refer to the previous buffer until redraw. Count
+		-- display rows from the cursor through the end of a wrapped line.
+		local rest = api.nvim_win_text_height(win, {
+			start_row = cursor[1] - 1, end_row = cursor[1] - 1,
+			start_vcol = math.max(0, vim.fn.virtcol(".") - 1),
+		})
+		local extra = math.max(0, rest.all - rest.fill - 1)
+		local row = vim.fn.winline() + extra
+		if row <= limit then return row end
 
-local function list_text(tour)
-	local out = {}
-	for i, stop in ipairs(tour.stops) do
-		local name = vim.fn.fnamemodify(stop.path, ":t")
-		out[i] = ("%2d. %s:%d"):format(i, name, stop.line)
-	end
-	return out
-end
-
-local function layout(win, tour, index)
-	local stop = tour.stops[index]
-	local width = vim.api.nvim_win_get_width(win)
-	local parent_h = vim.api.nvim_win_get_height(win)
-	local list_width = math.max(24, math.floor(width * LIST_WIDTH_FRACTION))
-	local note_width = math.max(1, width - list_width)
-	local height = math.max(1, math.min(MAX_HEIGHT, parent_h - 2, note_height(tour, index, note_width)))
-
-	-- Position the peek inline with the stop line, scrolling so there is room
-	-- below for it. The cursor is already at the stop line after reveal.
-	local screen_row = vim.fn.winline()
-	if height + 2 < parent_h then
-		local scrolloff = vim.wo[win].scrolloff
+		-- Scroll real lines, not a literal '<C-e>'. Never spin on a fold,
+		-- virtual line or a viewport that cannot make further progress.
+		local saved = vim.wo[win].scrolloff
 		vim.wo[win].scrolloff = 0
-		while parent_h - screen_row < height + 2 do
-			vim.api.nvim_win_call(win, function() vim.cmd([[normal! <C-e>]]) end)
-			screen_row = vim.fn.winline()
+		local ok, err = pcall(function()
+			for _ = 1, api.nvim_win_get_height(win) do
+				local before = row
+				vim.cmd.normal({ args = { vim.keycode("<C-e>") }, bang = true })
+				row = vim.fn.winline() + extra
+				if row <= limit or row >= before then break end
+			end
+			if row > limit then
+				vim.cmd("normal! zt")
+				row = vim.fn.winline() + extra
+			end
+		end)
+		vim.wo[win].scrolloff = saved
+		if not ok then error(err) end
+		if api.nvim_win_get_cursor(win)[1] ~= cursor[1] then
+			api.nvim_win_set_cursor(win, cursor)
+			return nil
 		end
-		vim.wo[win].scrolloff = scrolloff
+		if row <= limit then return row end
+	end)
+end
+
+local function layout(view)
+	clear_marks(view)
+	local win = view.parent
+	local info = vim.fn.getwininfo(win)[1]
+	local width, rows = info.width, info.height
+	local detached = width < 100
+	if detached then width = vim.o.columns end
+	if not api.nvim__ns_set or width < 48 or rows < 6 then return nil end
+	-- Neovim includes the winbar in the configured float height. Keep the
+	-- list stable across stops and leave source context on shorter screens.
+	local height = math.min(MAX_HEIGHT, math.floor(rows * 2 / 3))
+	local row = anchor(win, rows - height - 1)
+	if not row then return nil end
+	local list_width = math.max(20, math.floor(width * 0.33 + 0.5))
+	local base = { height = height, style = "minimal", border = "none", zindex = 45 }
+	if detached then
+		base.relative, base.row = "editor", info.winrow - 1 + info.winbar + row
+	else
+		base.relative, base.win, base.row = "win", win, row
 	end
-
-	local base = { relative = "win", win = win, height = height, style = "minimal", border = "none", zindex = 45 }
-	local note_cfg = vim.tbl_extend("force", base, { row = screen_row - 1, col = 0, width = note_width, focusable = false })
-	local list_cfg = vim.tbl_extend("force", base, { row = screen_row - 1, col = note_width, width = list_width })
-	return note_cfg, list_cfg, height, stop.line - 1
+	local note = vim.tbl_extend("force", base, { col = 0, width = width - list_width })
+	local list = vim.tbl_extend("force", base, { col = note.width, width = list_width })
+	reserve(view, view.tour.stops[view.tour.index].line - 1, height)
+	return note, list
 end
 
-local function clear_reserve()
-	if state.ns and state.bufnr and vim.api.nvim_buf_is_valid(state.bufnr) then
-		pcall(vim.api.nvim_buf_clear_namespace, state.bufnr, state.ns, 0, -1)
+local function hl(name, fallback)
+	local group = "Glance" .. name
+	if next(api.nvim_get_hl(0, { name = group, link = false, create = false })) then return group end
+	return fallback
+end
+
+local function style(win, kind)
+	local wo = vim.wo[win]
+	wo.wrap = kind == "Preview"
+	wo.linebreak = wo.wrap
+	wo.smoothscroll = wo.wrap
+	wo.cursorline = kind == "List"
+	wo.winfixwidth, wo.winfixheight = true, true
+	wo.foldenable = false
+	wo.winhl = table.concat({
+		"Normal:" .. hl(kind .. "Normal", "NormalFloat"),
+		"CursorLine:" .. hl(kind .. "CursorLine", "CursorLine"),
+		"EndOfBuffer:" .. hl(kind .. "EndOfBuffer", "NonText"),
+	}, ",")
+end
+
+local function section(group, text)
+	return "%#" .. hl(group, "WinBar") .. "# " .. text:gsub("%%", "%%%%"):gsub("[%c]", " ")
+end
+
+local function location(stop)
+	return ("%s:%d"):format(vim.fn.fnamemodify(stop.path, ":t"), stop.line)
+end
+
+local function render(view)
+	local tour = view.tour
+	local stop = tour.stops[tour.index]
+	local title = ("Stop %d/%d"):format(tour.index, #tour.stops)
+	vim.wo[view.note].winbar = section("WinBarTitle", title) .. section("WinBarFilename", location(stop))
+	vim.wo[view.list].winbar = section("WinBarTitle", ("%s (%d)"):format(tour.title, #tour.stops))
+	api.nvim_win_set_cursor(view.list, { tour.index, 0 })
+	vim.bo[view.note_buf].modifiable = true
+	api.nvim_buf_set_lines(view.note_buf, 0, -1, false, vim.split(stop.note, "\n", { plain = true }))
+	vim.bo[view.note_buf].modifiable = false
+	api.nvim_win_set_cursor(view.note, { 1, 0 })
+end
+
+local function close(closing)
+	local view = current
+	if not view then return end
+	current = nil
+	if view.group then api.nvim_del_augroup_by_id(view.group) end
+	clear_marks(view)
+	local focused = api.nvim_get_current_win()
+	if (focused == view.list or focused == view.note) and closing ~= view.parent and api.nvim_win_is_valid(view.parent) then
+		pcall(api.nvim_set_current_win, view.parent)
 	end
-	state.bufnr = nil
-end
-
-local function reserve(win, row, height)
-	clear_reserve()
-	if not vim.api.nvim__ns_set or not vim.api.nvim_win_is_valid(win) or not row or row < 0 or height <= 0 then
-		return false
+	for _, win in pairs({ view.list, view.note }) do
+		if win ~= closing and api.nvim_win_is_valid(win) then pcall(api.nvim_win_close, win, true) end
 	end
-	state.ns = state.ns or vim.api.nvim_create_namespace("pi-ide-peek")
-	local bufnr = vim.api.nvim_win_get_buf(win)
-	local virt_lines = {}
-	for i = 1, height do
-		virt_lines[i] = { { "", "NonText" } }
-	end
-	vim.api.nvim__ns_set(state.ns, { wins = { win } })
-	local ok = pcall(vim.api.nvim_buf_set_extmark, bufnr, state.ns, row, 0, {
-		virt_lines = virt_lines, virt_lines_above = false,
-	})
-	if ok then state.bufnr = bufnr end
-	return ok
-end
-
-local function render_note(index)
-	local tour, buf = state.tour, state.note_buf
-	if not tour or not tour.stops[index] or not buf or not vim.api.nvim_buf_is_valid(buf) then return end
-	vim.bo[buf].modifiable = true
-	vim.api.nvim_buf_set_lines(buf, 0, -1, false, note_text(tour, index))
-	vim.bo[buf].modifiable = false
-end
-
-local function list_index()
-	if not state.list_win or not vim.api.nvim_win_is_valid(state.list_win) then return nil end
-	local index = vim.api.nvim_win_get_cursor(state.list_win)[1]
-	if index >= 1 and index <= #state.tour.stops then return index end
-	return nil
-end
-
-local function jump()
-	local index = list_index()
-	if not index then return end
-	local on_jump = state.on_jump
-	if on_jump then on_jump(index) end
-	if state.list_win and vim.api.nvim_win_is_valid(state.list_win) then
-		vim.api.nvim_set_current_win(state.list_win)
-	end
-end
-
-local function close()
-	M.close()
-end
-
-local function setup_keymaps()
-	local opts = { buffer = state.list_buf, nowait = true, silent = true }
-	vim.keymap.set("n", "<CR>", jump, opts)
-	vim.keymap.set("n", "o", jump, opts)
-	vim.keymap.set("n", "<Esc>", close, opts)
-	vim.keymap.set("n", "q", close, opts)
-end
-
-local function setup_autocmds()
-	state.augroup = vim.api.nvim_create_augroup("PiIdePeek", { clear = true })
-	vim.api.nvim_create_autocmd("CursorMoved", {
-		group = state.augroup, buffer = state.list_buf,
-		callback = function()
-			local index = list_index()
-			if index then render_note(index) end
-		end,
-	})
-	vim.api.nvim_create_autocmd("WinClosed", {
-		group = state.augroup,
-		callback = function()
-			if not state.open then return end
-			local alive = vim.api.nvim_win_is_valid(state.parent)
-				and vim.api.nvim_win_is_valid(state.list_win)
-				and vim.api.nvim_win_is_valid(state.note_win)
-			if not alive then M.close() end
-		end,
-	})
-end
-
-local function open(win, tour, index)
-	local note_cfg, list_cfg, height, buffer_line = layout(win, tour, index)
-
-	local list_buf = vim.api.nvim_create_buf(false, true)
-	vim.bo[list_buf].bufhidden = "wipe"
-	vim.api.nvim_buf_set_lines(list_buf, 0, -1, false, list_text(tour))
-	vim.bo[list_buf].modifiable = false
-
-	local note_buf = vim.api.nvim_create_buf(false, true)
-	vim.bo[note_buf].bufhidden = "wipe"
-
-	state.list_buf, state.note_buf = list_buf, note_buf
-	state.tour = tour
-
-	local ok_note, note_win = pcall(vim.api.nvim_open_win, note_buf, false, note_cfg)
-	if not ok_note then
-		pcall(vim.api.nvim_buf_delete, list_buf, { force = true })
-		pcall(vim.api.nvim_buf_delete, note_buf, { force = true })
-		return false
-	end
-	local ok_list, list_win = pcall(vim.api.nvim_open_win, list_buf, true, list_cfg)
-	if not ok_list then
-		pcall(vim.api.nvim_win_close, note_win, true)
-		pcall(vim.api.nvim_buf_delete, list_buf, { force = true })
-		pcall(vim.api.nvim_buf_delete, note_buf, { force = true })
-		return false
-	end
-	state.note_win, state.list_win = note_win, list_win
-
-	vim.wo[list_win].wrap = false
-	vim.wo[note_win].wrap = true
-	vim.wo[list_win].winhl = LIST_WINHL
-	vim.wo[note_win].winhl = NOTE_WINHL
-	vim.wo[list_win].cursorline = true
-
-	vim.api.nvim_win_set_cursor(list_win, { index, 0 })
-	render_note(index)
-	reserve(win, buffer_line, height)
-
-	setup_keymaps()
-	setup_autocmds()
-	state.open = true
-	return true
-end
-
-local function update(win, tour, index)
-	state.tour = tour
-	local note_cfg, list_cfg, height, buffer_line = layout(win, tour, index)
-	pcall(vim.api.nvim_win_set_config, state.note_win, note_cfg)
-	pcall(vim.api.nvim_win_set_config, state.list_win, list_cfg)
-	vim.api.nvim_win_set_cursor(state.list_win, { index, 0 })
-	render_note(index)
-	reserve(win, buffer_line, height)
-end
-
-function M.show(win, tour, index, on_jump)
-	local stop = tour.stops[index]
-	if not stop then return false end
-	local height, width = vim.api.nvim_win_get_height(win), vim.api.nvim_win_get_width(win)
-	if height < 6 or width < 20 then return false end
-
-	state.on_jump = on_jump
-
-	if state.open and state.parent == win then
-		update(win, tour, index)
-		return true
-	end
-
-	if state.open then M.close() end
-	state.parent = win
-	return open(win, tour, index)
-end
-
-function M.close()
-	if not state.open then
-		clear_reserve()
-		return
-	end
-	local current = vim.api.nvim_get_current_win()
-	if current == state.list_win or current == state.note_win then
-		if vim.api.nvim_win_is_valid(state.parent) then
-			vim.api.nvim_set_current_win(state.parent)
+	for _, buf in pairs({ view.list_buf, view.note_buf }) do
+		if api.nvim_buf_is_valid(buf) and vim.fn.bufwinid(buf) == -1 then
+			pcall(api.nvim_buf_delete, buf, { force = true })
 		end
 	end
-	clear_reserve()
-	if state.augroup then pcall(vim.api.nvim_del_augroup_by_id, state.augroup) end
-	state.augroup = nil
-	if state.list_win and vim.api.nvim_win_is_valid(state.list_win) then pcall(vim.api.nvim_win_close, state.list_win, true) end
-	if state.note_win and vim.api.nvim_win_is_valid(state.note_win) then pcall(vim.api.nvim_win_close, state.note_win, true) end
-	state.list_win, state.note_win = nil, nil
-	state.list_buf, state.note_buf = nil, nil
-	state.parent = nil
-	state.tour = nil
-	state.on_jump = nil
-	state.open = false
 end
 
-function M.is_open()
-	return state.open
+function M.close() close() end
+function M.is_open() return current ~= nil end
+
+-- The first normal window in the tab may be an unrelated split.
+function M.source_window(win)
+	if current and (win == current.note or win == current.list) then return current.parent end
+	return win
 end
 
 function M.focus()
-	if state.list_win and vim.api.nvim_win_is_valid(state.list_win) then
-		vim.api.nvim_set_current_win(state.list_win)
+	if current then api.nvim_set_current_win(current.list) end
+end
+
+local function jump(view, index)
+	-- CursorMoved also fires when the list opens or Pi updates its cursor.
+	if current ~= view or index == view.tour.index or not view.tour.stops[index] then return end
+	local focused = api.nvim_get_current_win()
+	local ok, err = pcall(view.on_jump, index)
+	if current == view then
+		api.nvim_win_set_cursor(view.list, { view.tour.index, 0 })
+		api.nvim_set_current_win(focused)
 	end
+	if not ok then vim.notify(type(err) == "table" and err.message or tostring(err), vim.log.levels.WARN) end
+end
+
+local function mappings(view)
+	local function map(buf, keys, callback)
+		for _, key in ipairs(keys) do
+			vim.keymap.set("n", key, callback, { buffer = buf, nowait = true, silent = true })
+		end
+	end
+	local function scroll(key)
+		return function()
+			api.nvim_win_call(view.note, function()
+				vim.cmd.normal({ args = { "5" .. vim.keycode(key) }, bang = true })
+			end)
+		end
+	end
+	local list, note = view.list_buf, view.note_buf
+	map(list, { "<C-u>" }, scroll("<C-y>"))
+	map(list, { "<C-d>" }, scroll("<C-e>"))
+	map(list, { "<leader>l" }, function() api.nvim_set_current_win(view.note) end)
+	map(note, { "<leader>l", "<Esc>" }, M.focus)
+	map(list, { "<Esc>" }, M.close)
+	map(list, { "<CR>", "o" }, function()
+		local index = api.nvim_win_get_cursor(view.list)[1]
+		if index == view.tour.index then M.close() else jump(view, index) end
+	end)
+	for _, buf in ipairs({ list, note }) do
+		map(buf, { "q", "Q" }, M.close)
+		map(buf, { "<Tab>" }, function() jump(view, view.tour.index + 1) end)
+		map(buf, { "<S-Tab>" }, function() jump(view, view.tour.index - 1) end)
+	end
+end
+
+local function resize(view)
+	if current ~= view then return end
+	if api.nvim_win_get_buf(view.parent) ~= view.buf or api.nvim_win_get_cursor(view.parent)[1] ~= view.tour.stops[view.tour.index].line then
+		return M.close()
+	end
+	local note, list = layout(view)
+	if not note then return M.close() end
+	api.nvim_win_set_config(view.note, note)
+	api.nvim_win_set_config(view.list, list)
+end
+
+local function watch(view)
+	local group = api.nvim_create_augroup("PiIdePeek", { clear = true })
+	view.group = group
+	api.nvim_create_autocmd("CursorMoved", {
+		group = group, buffer = view.list_buf,
+		callback = function() jump(view, api.nvim_win_get_cursor(view.list)[1]) end,
+	})
+	api.nvim_create_autocmd("WinClosed", {
+		group = group, pattern = { tostring(view.parent), tostring(view.note), tostring(view.list) },
+		callback = function(event) close(tonumber(event.match)) end,
+	})
+	api.nvim_create_autocmd({ "BufEnter", "WinEnter" }, {
+		group = group, callback = function()
+			-- A jump briefly enters the source before updating the note.
+			vim.schedule(function()
+				if current ~= view then return end
+				local win = api.nvim_get_current_win()
+				if (win ~= view.parent and win ~= view.list and win ~= view.note)
+					or api.nvim_win_get_buf(view.parent) ~= view.buf
+					or api.nvim_win_get_buf(view.list) ~= view.list_buf
+					or api.nvim_win_get_buf(view.note) ~= view.note_buf then M.close() end
+			end)
+		end,
+	})
+	api.nvim_create_autocmd({ "WinResized", "WinScrolled", "VimResized" }, {
+		group = group, callback = function(event)
+			if event.event == "WinScrolled" and not vim.v.event[tostring(view.parent)] then return end
+			view.revision = view.revision + 1
+			local revision = view.revision
+			vim.defer_fn(function()
+				if current == view and revision == view.revision then
+					local ok, err = pcall(resize, view)
+					if not ok then
+						M.close()
+						vim.notify("Pi walkthrough: " .. tostring(err), vim.log.levels.WARN)
+					end
+				end
+			end, 50)
+		end,
+	})
+end
+
+local function scratch()
+	local buf = api.nvim_create_buf(false, true)
+	vim.bo[buf].bufhidden = "wipe"
+	return buf
+end
+
+local function show(view)
+	local note, list = layout(view)
+	if not note then return false end
+	if view.list then
+		api.nvim_win_set_config(view.note, note)
+		api.nvim_win_set_config(view.list, list)
+	else
+		view.list_buf = scratch()
+		view.note_buf = scratch()
+		local lines = {}
+		for i, stop in ipairs(view.tour.stops) do lines[i] = ("%2d. %s"):format(i, location(stop)) end
+		api.nvim_buf_set_lines(view.list_buf, 0, -1, false, lines)
+		vim.bo[view.list_buf].modifiable = false
+		view.note = api.nvim_open_win(view.note_buf, false, note)
+		view.list = api.nvim_open_win(view.list_buf, true, list)
+		style(view.note, "Preview")
+		style(view.list, "List")
+		mappings(view)
+		watch(view)
+	end
+	render(view)
+	return true
+end
+
+function M.show(win, tour, on_jump)
+	if current and (current.parent ~= win or current.tour ~= tour) then M.close() end
+	current = current or { parent = win, tour = tour, on_jump = on_jump, revision = 0 }
+	current.revision = current.revision + 1
+	-- A peek is optional. A UI failure must not prevent the arrival notification.
+	local ok, shown = pcall(show, current)
+	if not ok or not shown then
+		M.close()
+		if not ok then vim.notify("Pi walkthrough: " .. tostring(shown), vim.log.levels.WARN) end
+		return false
+	end
+	return true
 end
 
 return M

@@ -1,6 +1,7 @@
 local M = {}
 
 local active = {}
+local refreshes = {}
 
 local function find_main_editor_window()
 	for _, win in ipairs(vim.api.nvim_list_wins()) do
@@ -75,6 +76,57 @@ local function revision(buf)
 	return table.concat({ vim.api.nvim_buf_get_changedtick(buf), vim.bo[buf].fileformat, tostring(vim.bo[buf].eol) }, ":")
 end
 
+-- A save decision precedes the actual Pi disk write. Keep a short-lived,
+-- single-use receipt, never an RPC that can reload an arbitrary path.
+local function remember_refresh(tab_name, data, text)
+	local buf = require("pi-ide.navigation").find_buffer(data.file_path)
+	local entry = {
+		client_id = data.client_id, path = data.file_path, buf = buf,
+		revision = buf and revision(buf), digest = vim.fn.sha256(text), size = #text,
+	}
+	refreshes[tab_name] = entry
+	vim.defer_fn(function()
+		if refreshes[tab_name] == entry then refreshes[tab_name] = nil end
+	end, 30000)
+end
+
+local function matches_disk(entry)
+	local stat = vim.uv.fs_stat(entry.path)
+	if not stat or stat.type ~= "file" or stat.size ~= entry.size then return false end
+	local fd = vim.uv.fs_open(entry.path, "r", 0)
+	if not fd then return false end
+	local text = vim.uv.fs_read(fd, stat.size, 0)
+	vim.uv.fs_close(fd)
+	return text and vim.fn.sha256(text) == entry.digest
+end
+
+function M.refresh(tab_name, client_id)
+	local entry = refreshes[tab_name]
+	if not entry or entry.client_id ~= client_id then
+		error({ code = -32602, message = "No accepted review awaiting refresh for this client" })
+	end
+	refreshes[tab_name] = nil
+	local buf = entry.buf
+	if not buf or not vim.api.nvim_buf_is_loaded(buf) then return "REVIEW_UNLOADED" end
+	if vim.bo[buf].modified or revision(buf) ~= entry.revision
+		or require("pi-ide.navigation").find_buffer(entry.path) ~= buf or not matches_disk(entry) then
+		return "REVIEW_REFRESH_SKIPPED"
+	end
+	-- Let Neovim handle reload notifications, undo history and LSP sync.
+	-- Never force :edit! or permanently change the user's autoread policy.
+	local saved = vim.bo[buf].autoread
+	vim.bo[buf].autoread = true
+	local ok = pcall(vim.cmd, "checktime " .. buf)
+	if vim.api.nvim_buf_is_valid(buf) then vim.bo[buf].autoread = saved end
+	if not ok or not vim.api.nvim_buf_is_loaded(buf) or vim.bo[buf].modified then return "REVIEW_REFRESH_SKIPPED" end
+	local text = get_text(buf)
+	if #text <= 2 and require("pi-ide.text").is_empty(buf) then text = "" end
+	if vim.bo[buf].bomb then text = "\239\187\191" .. text end
+	if vim.fn.sha256(text) ~= entry.digest then return "REVIEW_REFRESH_SKIPPED" end
+	require("pi-ide.selection").update()
+	return "REVIEW_REFRESHED"
+end
+
 local function resolve_saved(tab_name)
 	local data = active[tab_name]
 	if not data or data.status ~= "pending" then return false end
@@ -85,6 +137,7 @@ local function resolve_saved(tab_name)
 	data.status = "saved"
 	local text = draft_text(data)
 	pcall(function() vim.bo[data.new_buf].modified = false end)
+	if data.refresh_after_save then remember_refresh(tab_name, data, text) end
 	data.on_result("FILE_SAVED", text)
 	return true
 end
@@ -150,7 +203,7 @@ end
 local function open_diff(params, client_id, on_result, staged)
 	local tab_name = params.tab_name
 
-	if active[tab_name] then
+	if active[tab_name] or refreshes[tab_name] then
 		error({ code = -32602, message = "Diff tab already exists" })
 	end
 
@@ -169,6 +222,7 @@ local function open_diff(params, client_id, on_result, staged)
 		status = "opening",
 		on_result = on_result,
 		staged = staged,
+		refresh_after_save = staged and params.refresh_after_save == true,
 	}
 	active[tab_name] = data
 
@@ -312,7 +366,7 @@ function M.cleanup(tab_name)
 		pcall(vim.api.nvim_buf_delete, data.original_buf, { force = true })
 	end
 
-	if data.file_path then
+	if data.file_path and not data.refresh_after_save then
 		local abs = vim.fn.fnamemodify(data.file_path, ":p")
 		vim.defer_fn(function()
 			for _, buf in ipairs(vim.api.nvim_list_bufs()) do
@@ -332,12 +386,16 @@ function M.close_tab(tab_name, client_id)
 end
 
 function M.close_client(client_id)
+	for name, entry in pairs(refreshes) do
+		if entry.client_id == client_id then refreshes[name] = nil end
+	end
 	for tab_name, data in pairs(active) do
 		if data.client_id == client_id then M.close_tab(tab_name, client_id) end
 	end
 end
 
 function M.close_all()
+	refreshes = {}
 	for tab_name, _ in pairs(active) do M.close_tab(tab_name) end
 end
 

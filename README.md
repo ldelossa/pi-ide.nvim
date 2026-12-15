@@ -90,9 +90,10 @@ count, and lockfile path.
 Walkthrough commands work while a connected Pi session has a tour open:
 
 - `:PiWalkNext` and `:PiWalkPrev` move one stop.
+- `:PiWalkJump 4` goes directly to stop 4, for example when stop 3 is no longer valid.
 - `:PiWalkEnd` ends the walk. `:PiWalkDismiss` closes the peek overlay and
   `:PiWalkPeek` reopens it at the current stop.
-- No keys are mapped by default. Map `<Plug>(PiWalkNext)`, `<Plug>(PiWalkPrev)`,
+- No global keys are mapped by default. Map `<Plug>(PiWalkNext)`, `<Plug>(PiWalkPrev)`,
   `<Plug>(PiWalkEnd)`, or `<Plug>(PiWalkPeek)` to your preferred keys.
 
 When Pi requests editor notes, a glance-style peek opens over the code window.
@@ -100,9 +101,22 @@ The right pane lists every stop in the tour; the left pane shows the current
 stop's note. The overlay reserves space below the cursor and pushes the code
 down rather than covering it.
 
-Move through the list with `j`/`k` or the arrow keys, press `<CR>` to jump to
-the highlighted stop, and `<Esc>` or `q` to dismiss. Jumping re-anchors Pi's
-active stop so next and previous continue from there. Pi decides when to ask
+The peek keeps a stable height across stops and uses the full editor width in narrow splits.
+It uses Glance highlights when present, but does not require glance.nvim.
+If space is too limited, the note remains in Pi.
+
+- In the list, `j`/`k` and the arrow keys jump immediately.
+  Pi explains the selected stop and continues from there, including on revisits.
+- `<Tab>` and `<S-Tab>` move between stops from either pane.
+- `Ctrl-u` and `Ctrl-d` scroll the note from the list.
+- `<leader>l` switches panes.
+  `<Esc>` in the note returns to the list.
+- `q` or `Q` dismisses either pane.
+  In the list, `<Esc>`, `<CR>` or `o` returns to the current source location.
+
+When the peek is focused, Pi receives the source location and its unsaved-change flag.
+A standalone reveal dismisses the overlay without advancing the tour.
+Pi decides when to ask
 permission and whether to show the peek; there is no Neovim-side policy to keep
 in sync.
 
@@ -123,6 +137,12 @@ connection.
 
 `openReview` - Open a staged diff and reply as soon as it is ready.
 The `review_resolved` notification tells the originating client when the user accepts or rejects it.
+
+`refreshReview` - After Pi writes an accepted review, refresh its loaded, unchanged source buffer.
+Clients opt in with `refresh_after_save` on `openReview` and acknowledge the save with the original `tab_name`.
+Only the owning client can use the acknowledgement, once, within 30 seconds.
+A modified buffer or different disk contents prevent refresh.
+Older clients retain the delayed file check.
 
 `getReviewDraft` - Read the current proposal, including unsaved edits, and its revision token.
 
@@ -149,12 +169,27 @@ show a peek overlay (a stop list plus the current note) when requested by Pi.
 `readEditorBuffer` - Read a bounded slice of an already-loaded ordinary file
 buffer. Returns unsaved text, a revision, and the modified flag without writing.
 Complete pages preserve line boundaries and the final newline state.
-Do not join pages across revisions or treat a clipped line as complete.
+If a line is clipped, pass the returned `continuation` with the same path instead of `offset` until the line is complete.
+Do not join pages across revisions.
 
 `lspRequest` - Run a supported discovery or editing request through Neovim's
 attached LSP client. It returns results without moving the cursor. Text edits
 are returned to Pi for review; commands and resource operations are not applied.
 When multiple attached clients support a method, Pi selects a server by ID.
+
+### From LSP results to editor locations
+
+For local file locations, `lspRequest` returns optional `navigationTargets` alongside the original LSP result.
+Each key is a JSON Pointer to a raw range, such as `/result/0/range` for the first reference.
+Use the corresponding path, 1-based line and optional 1-based UTF-8 byte column unchanged for a reveal or walkthrough.
+Definition links and symbols prefer their selection range.
+Call-site ranges use the caller's file, even for outgoing calls.
+
+Neovim checks live buffers first, including unsaved changes.
+For unopened files, it reads bounded prefixes of local regular files without creating buffers or moving the cursor.
+Column lookup covers up to 32 files per reply, 1 MiB of disk reads in total and lines up to 64 KiB.
+An unverifiable column is omitted, and non-file or remote URIs get no target.
+Raw results take priority under the response size limit; `navigationTargetsTruncated` flags a shortened target map.
 
 ### Language server readiness
 
@@ -194,7 +229,8 @@ payload includes the current file, cursor position, selected range and text if
 any, and the modified flag for ordinary buffers.
 
 The server sends `walkthrough_changed` to the tour's owning Pi session when the
-stop changes or the tour ends. The payload says whether the editor showed the note.
+stop changes or the tour ends.
+Each stop reports whether the editor showed the note and whether Pi or an editor action initiated the move.
 
 ### Diff Flow
 
