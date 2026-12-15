@@ -168,7 +168,7 @@ tools["getDiagnostics"] = {
 		}),
 	},
 	handler = function(params)
-		local out = {}
+		local out = vim.empty_dict()
 		if params.uri then
 			local bufnr = uri_to_bufnr(params.uri)
 			out[params.uri] = bufnr and diagnostics_for_buf(bufnr) or {}
@@ -190,7 +190,7 @@ tools["getDiagnostics"] = {
 tools["getOpenEditorTabs"] = {
 	schema = {
 		description = "List buffers visible in the current tabpage (the editor's open tabs).",
-		inputSchema = input_schema({}),
+		inputSchema = input_schema(vim.empty_dict()),
 	},
 	handler = function()
 		local seen = {}
@@ -211,6 +211,105 @@ tools["getOpenEditorTabs"] = {
 			end
 		end
 		return { content = { { type = "text", text = vim.json.encode(out) } } }
+	end,
+}
+
+local navigation = require("pi-ide.navigation")
+local path_schema = { type = "string", description = "Absolute file path" }
+local positive_integer = { type = "integer", minimum = 1 }
+local location = { path = path_schema, line = positive_integer, column = positive_integer }
+
+tools.revealFile = {
+	schema = { description = "Reveal a file position without changing walkthrough progress.", inputSchema = input_schema(location, { "path", "line" }) },
+	handler = function(params)
+		navigation.reveal(params)
+		navigation.dismiss()
+		return marker("FILE_REVEALED")
+	end,
+}
+
+tools.startWalkthrough = {
+	schema = {
+		description = "Start a user-paced walkthrough with an optional editor note at each stop.",
+		inputSchema = input_schema({
+			id = { type = "string" }, title = { type = "string" }, show_notes = { type = "boolean" },
+			stops = { type = "array", minItems = 1, maxItems = 20, items = input_schema(
+				vim.tbl_extend("error", location, { note = { type = "string" } }), { "path", "line", "note" }) },
+		}, { "id", "title", "show_notes", "stops" }),
+	},
+	handler = function(params, client)
+		navigation.start(params, client)
+		return marker("WALKTHROUGH_STARTED")
+	end,
+}
+
+tools.navigateWalkthrough = {
+	schema = {
+		description = "Navigate the calling client's active walkthrough.",
+		inputSchema = input_schema({ action = { type = "string", enum = { "next", "back", "end" } } }, { "action" }),
+	},
+	handler = function(params, client)
+		return marker(navigation.move(params.action, client) and "WALKTHROUGH_MOVED" or "WALKTHROUGH_BOUNDARY")
+	end,
+}
+
+tools.readEditorBuffer = {
+	schema = {
+		description = "Read a loaded ordinary file buffer, including unsaved edits. Never loads or saves a file.",
+		inputSchema = input_schema({ path = path_schema, offset = positive_integer, limit = positive_integer }, { "path" }),
+	},
+	handler = function(params)
+		require_params(params, { "path" })
+		local buf = navigation.find_buffer(params.path)
+		if not buf then error({ code = ERR_INVALID_PARAMS, message = "No loaded ordinary editor buffer for this file" }) end
+		local start, limit = params.offset or 1, params.limit or 100
+		if type(start) ~= "number" or start < 1 or start % 1 ~= 0 or
+			type(limit) ~= "number" or limit < 1 or limit % 1 ~= 0 then
+			error({ code = ERR_INVALID_PARAMS, message = "Offset and limit must be positive integers" })
+		end
+		local total = vim.api.nvim_buf_line_count(buf)
+		local last = math.min(total, start + math.min(limit, 200) - 1)
+		local out, bytes, clipped = {}, 0, false
+		if start <= last then
+			for line = start, last do
+				local text = vim.api.nvim_buf_get_lines(buf, line - 1, line, false)[1]
+				if bytes + #text + 1 > 16000 then
+					if #out > 0 then break end
+					local n = 15999
+					while n > 0 and text:byte(n + 1) >= 128 and text:byte(n + 1) < 192 do n = n - 1 end
+					text, clipped = text:sub(1, n), true
+				end
+				bytes = bytes + #text + 1
+				out[#out + 1] = text
+				if clipped then break end
+			end
+		end
+		local next_offset = start + #out
+		-- Complete pages concatenate without losing the newline at the boundary.
+		local newline = #out > 0 and not clipped and (next_offset <= total or vim.bo[buf].eol)
+		return marker(vim.json.encode({
+			path = vim.api.nvim_buf_get_name(buf), modified = vim.bo[buf].modified,
+			revision = tostring(vim.api.nvim_buf_get_changedtick(buf)), offset = start, totalLines = total,
+			nextOffset = next_offset <= total and next_offset or nil, clippedLine = clipped,
+			text = table.concat(out, "\n") .. (newline and "\n" or ""),
+		}))
+	end,
+}
+
+tools.lspRequest = {
+	schema = {
+		description = "Run a supported semantic operation against a language server already attached to a loaded file. Returns results or proposed text edits; does not apply edits or run commands.",
+		inputSchema = input_schema({
+			operation = { type = "string", enum = require("pi-ide.lsp").operations() }, path = path_schema, server_id = positive_integer,
+			line = positive_integer, column = positive_integer, end_line = positive_integer, end_column = positive_integer,
+			include_declaration = { type = "boolean" }, query = { type = "string" }, new_name = { type = "string" },
+			item = positive_integer, action_id = { type = "string" },
+		}, { "operation", "path" }),
+	},
+	async = function(input, client, done)
+		require("pi-ide.lsp").invoke(input, client.id, function(text, err)
+			if err then done({ error = err }) else done({ result = marker(text) }) end
+		end)
 	end,
 }
 
@@ -244,6 +343,12 @@ function M.handle_invoke(client, params)
 	end
 	local input = params.arguments or {}
 
+	if tool.async then
+		return { _deferred = true, start = function(done)
+			local ok, err = pcall(tool.async, input, client, done)
+			if not ok then done(wrap_pcall(false, err)) end
+		end }
+	end
 	if tool.requires_coroutine then
 		local co = coroutine.create(function() return tool.handler(input, client) end)
 		local ok, result = coroutine.resume(co)

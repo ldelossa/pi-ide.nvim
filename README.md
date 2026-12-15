@@ -1,14 +1,29 @@
 # pi-ide.nvim
 
-`pi-ide.nvim` is a Neovim plugin that serves the [`pi-ide`](https://github.com/ldelossa/pi-ide)
-protocol over a local WebSocket. External AI agents like `pi` and `claude-code`
-connect to the plugin to open diffs in Neovim, read LSP diagnostics, list open
-buffers, and receive cursor and selection notifications.
+Use Neovim as the editor for [Pi](https://github.com/ldelossa/pi-ide) or as a drop-in IDE integration for Claude Code.
+The plugin runs a local WebSocket server so the agent can see your selection, read diagnostics, list visible buffers and open diffs.
+Your agent stays in the terminal.
 
-This is the reference editor implementation for the
-[`pi-ide`](https://github.com/ldelossa/pi-ide) Pi extension. The `pi-ide`
-extension expects an editor that speaks this protocol, and `pi-ide.nvim` implements
-this in Neovim.
+## What Pi adds to the Claude Code IDE protocol
+
+The same server supports two review flows.
+The original `openDiff` request stays open until you accept or reject the diff.
+Pi's optional `openReview` returns as soon as the tab opens, so Pi can read and revise your draft while you keep talking.
+Both flows use `:w` in the proposal pane to accept and closing the diff to reject.
+
+With the current [Pi extension](https://github.com/ldelossa/pi-ide), you can also:
+
+- **Jump to a location.** Ask Pi to show you the line behind a test failure.
+- **Follow a walkthrough.** Move between stops with `:PiWalkNext` and `:PiWalkPrev`, or ask Pi to move.
+  Questions about the current stop do not advance the tour.
+- **Discuss unsaved code.** Pi can read a loaded file buffer without saving it, separately from a pending diff.
+- **Use attached language servers.** Pi can find definitions, references and callers, check indexing progress, and propose renames, code actions or formatting.
+  Supported single-file edits go through diff review.
+  Multi-file edits and file operations are inspection only, and the bridge never executes server commands.
+
+Pi discovers these extensions through `tools/list`.
+You do not need to enable Claude Code compatibility to use them.
+The compatibility option below lets Claude Code discover the same Neovim instance without changing the original diff protocol.
 
 ## Claude Code Compatibility
 
@@ -22,11 +37,9 @@ require("pi-ide").setup({
 })
 ```
 
-When enabled, the plugin writes a second lockfile to `~/.claude/ide/<port>.lock`
-alongside the usual `~/.pi/ide/<port>.lock`, and the handshake accepts either
-the `x-pi-ide-authorization` or `x-claude-code-ide-authorization` header. From
-`claude-code`'s perspective the plugin appears as a standard IDE integration
-and discovery just works.
+When enabled, the plugin writes a second lockfile to `~/.claude/ide/<port>.lock` alongside the usual `~/.pi/ide/<port>.lock`.
+The server accepts the session token via either the `x-pi-ide-authorization` or `x-claude-code-ide-authorization` header.
+This setting controls discovery, not which Pi-specific tools a client uses.
 
 ## Opinionated Design
 
@@ -64,7 +77,7 @@ require("pi-ide").setup({
 
 ## Commands
 
-Three user commands are installed:
+Server commands:
 
 `PiStart` - Start the MCP server on a random free port and write the lockfile.
 
@@ -73,6 +86,17 @@ diffs.
 
 `PiStatus` - Open a floating window showing the server port, connected client
 count, and lockfile path.
+
+Walkthrough commands work while a connected Pi session has a tour open:
+
+- `:PiWalkNext` and `:PiWalkPrev` move one stop.
+- `:PiWalkEnd` ends the walk. `:PiWalkDismiss` dismisses just the floating note.
+- No keys are mapped by default. Map `<Plug>(PiWalkNext)`, `<Plug>(PiWalkPrev)`,
+  or `<Plug>(PiWalkEnd)` to your preferred keys.
+
+Pi decides when to ask permission and whether to request a floating note. There
+is no Neovim-side policy to keep in sync. Notes never take focus; all visited
+stops are also available for recall in the Pi transcript.
 
 ## Architecture
 
@@ -108,12 +132,61 @@ all loaded buffers if no URI is given.
 
 `getOpenEditorTabs` - List the buffers visible in the current tabpage.
 
+`revealFile` - Reveal a file location without changing the active walkthrough stop.
+
+`startWalkthrough` and `navigateWalkthrough` - Start and navigate an ordered
+set of source locations with notes. The editor owns the current stop and can
+show a note when requested by Pi.
+
+`readEditorBuffer` - Read a bounded slice of an already-loaded ordinary file
+buffer. Returns unsaved text, a revision, and the modified flag without writing.
+Complete pages preserve line boundaries and the final newline state.
+Do not join pages across revisions or treat a clipped line as complete.
+
+`lspRequest` - Run a supported discovery or editing request through Neovim's
+attached LSP client. It returns results without moving the cursor. Text edits
+are returned to Pi for review; commands and resource operations are not applied.
+When multiple attached clients support a method, Pi selects a server by ID.
+
+### Language server readiness
+
+Pi can observe startup and recognized indexing tasks without starting or reconfiguring a server.
+Task titles are hints, and finishing one task does not imply the entire workspace is ready.
+Without an explicit readiness signal, the plugin reports `unknown` when no indexing task is visible.
+Pi can still issue queries and request reviewed edits in this state.
+
+For rust-analyzer's explicit status signal, merge these fields into your existing server configuration before starting the client:
+
+```lua
+capabilities = { experimental = { serverStatusNotification = true } },
+handlers = {
+    ["experimental/serverStatus"] = require("pi-ide.readiness").server_status,
+},
+```
+
+If you already handle this notification, call `require("pi-ide.readiness").server_status(err, params, ctx)` inside your handler instead.
+A healthy, quiescent server reports `ready`.
+While the server reports background work, queries may be incomplete and the bridge withholds edit proposals.
+Pi decides when to wait or retry.
+
+### Protocol checks
+
+The Pi repository ships JSON Schema contracts in `protocol/`.
+Run the following from the Pi extension checkout to check this plugin's advertised schemas, responses and notifications against them:
+
+```sh
+PI_IDE_NVIM_DIR=/path/to/pi-ide.nvim node --test test/protocol.test.mjs
+```
+
 ### Notifications
 
 The server pushes `selection_changed` on cursor movement, mode change, buffer entry, and text change. The notification is
 debounced at 100ms to avoid flooding the client during rapid editing. The
-payload includes the current file, cursor position, and selected range and
-text if any.
+payload includes the current file, cursor position, selected range and text if
+any, and the modified flag for ordinary buffers.
+
+The server sends `walkthrough_changed` to the tour's owning Pi session when the
+stop changes or the tour ends. The payload says whether the editor showed the note.
 
 ### Diff Flow
 

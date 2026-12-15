@@ -60,7 +60,11 @@ function M.start(opts)
 		end,
 		on_disconnect = function(client, code, reason)
 			logger.debug("server", "client disconnected:", client.id, "(code:", code, ", reason:", reason or "N/A", ")")
-			vim.schedule(function() require("pi-ide.diff").close_client(client.id) end)
+			vim.schedule(function()
+				require("pi-ide.diff").close_client(client.id)
+				require("pi-ide.navigation").disconnect(client.id)
+				require("pi-ide.lsp").disconnect(client.id)
+			end)
 		end,
 		on_error = function(error_msg) logger.error("server", "server error:", error_msg) end,
 	}
@@ -82,6 +86,8 @@ function M.stop()
 		M.state.ping_timer:close()
 		M.state.ping_timer = nil
 	end
+	require("pi-ide.navigation").disconnect()
+	require("pi-ide.lsp").disconnect()
 	tcp_server.stop_server(M.state.server)
 	_G.pi_ide_deferred_responses = {}
 	M.state.server = nil
@@ -122,6 +128,15 @@ function M._handle_request(client, request)
 	local success, result, error_data = pcall(handler, client, params)
 	if success then
 		if result and result._deferred then
+			if result.start then
+				local replied = false
+				result.start(function(reply)
+					if replied then return end
+					replied = true
+					M.send_response(client, id, reply.result, reply.error)
+				end)
+				return
+			end
 			M._setup_deferred_response({
 				client = result.client, id = id, coroutine = result.coroutine,
 			})

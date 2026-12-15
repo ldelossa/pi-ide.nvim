@@ -17,6 +17,8 @@ local function current_selection()
 	local bufnr = vim.api.nvim_get_current_buf()
 	local file_path = vim.b[bufnr].pi_ide_file_path or vim.api.nvim_buf_get_name(bufnr)
 	if file_path == "" then return nil end
+	local modified
+	if vim.bo[bufnr].buftype == "" then modified = vim.bo[bufnr].modified end
 
 	local is_visual = mode:sub(1, 1) == "v" or mode:sub(1, 1) == "V" or mode:sub(1, 1) == "\22"
 
@@ -38,6 +40,7 @@ local function current_selection()
 		return {
 			text = table.concat(lines, "\n"),
 			filePath = file_path,
+			modified = modified,
 			selection = {
 				start = { line = start_line, character = start_col },
 				["end"] = { line = end_line, character = end_col },
@@ -52,6 +55,7 @@ local function current_selection()
 	return {
 		text = "",
 		filePath = file_path,
+		modified = modified,
 		selection = {
 			start = { line = line, character = char },
 			["end"] = { line = line, character = char },
@@ -63,7 +67,7 @@ end
 local function selection_changed(a, b)
 	if not a then return b ~= nil end
 	if not b then return true end
-	if a.filePath ~= b.filePath or a.text ~= b.text then return true end
+	if a.filePath ~= b.filePath or a.text ~= b.text or a.modified ~= b.modified then return true end
 	local s1, s2 = a.selection, b.selection
 	return s1.start.line ~= s2.start.line
 		or s1.start.character ~= s2.start.character
@@ -76,7 +80,7 @@ function M.update()
 	local sel = current_selection()
 	if not selection_changed(state.latest, sel) then return end
 	state.latest = sel
-	if sel then state.server.broadcast("selection_changed", sel) end
+	state.server.broadcast("selection_changed", sel or { cleared = true })
 end
 
 function M.setup(server)
@@ -85,16 +89,15 @@ function M.setup(server)
 	state.enabled = true
 	state.augroup = vim.api.nvim_create_augroup("PiIdeSelection", { clear = true })
 
+	local function debounced_update()
+		cancel_timer()
+		state.timer = vim.defer_fn(M.update, DEBOUNCE_MS)
+	end
 	vim.api.nvim_create_autocmd(
-		{ "CursorMoved", "CursorMovedI", "BufEnter", "ModeChanged", "TextChanged" },
-		{
-			group = state.augroup,
-			callback = function()
-				cancel_timer()
-				state.timer = vim.defer_fn(M.update, DEBOUNCE_MS)
-			end,
-		}
+		{ "CursorMoved", "CursorMovedI", "BufEnter", "ModeChanged", "TextChanged", "TextChangedI", "TextChangedP", "BufWritePost" },
+		{ group = state.augroup, callback = debounced_update }
 	)
+	vim.api.nvim_create_autocmd("OptionSet", { group = state.augroup, pattern = "modified", callback = debounced_update })
 end
 
 --- Return the last known selection state. Before the first editor autocmd,

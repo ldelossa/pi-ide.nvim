@@ -60,7 +60,7 @@ The default configuration is:
 ==============================================================================
 COMMANDS                                                      *pi-ide-commands*
 
-Three user commands are installed.
+Server and walkthrough commands are installed.
 
                                                                      *:PiStart*
 `:PiStart`              Start the MCP server on a random free port and write
@@ -73,6 +73,21 @@ Three user commands are installed.
                                                                     *:PiStatus*
 `:PiStatus`             Open a floating window showing the server port,
                         connected client count, and lockfile path.
+
+                                                                  *:PiWalkNext*
+`:PiWalkNext`           Move to the next stop in the active Pi walkthrough.
+
+                                                                  *:PiWalkPrev*
+`:PiWalkPrev`           Move to the previous stop.
+
+                                                                   *:PiWalkEnd*
+`:PiWalkEnd`            End the active walkthrough.
+
+                                                               *:PiWalkDismiss*
+`:PiWalkDismiss`        Dismiss the optional note without changing stops.
+
+Map <Plug>(PiWalkNext), <Plug>(PiWalkPrev), or <Plug>(PiWalkEnd) to your
+preferred keys. Pi settings control reveal permission and note placement.
 
 ==============================================================================
 CLAUDE CODE COMPATIBILITY                                  *pi-ide-claude-code*
@@ -133,12 +148,32 @@ or wider, the panes open side by side.
                                                    *pi-ide-getOpenEditorTabs*
 `getOpenEditorTabs`     List the buffers visible in the current tabpage.
 
+`revealFile`            Reveal a location without advancing the current tour.
+`startWalkthrough`      Start a user-paced tour and open its first stop.
+`navigateWalkthrough`   Move or end the calling client's active tour.
+`readEditorBuffer`      Read a loaded normal buffer, including unsaved edits.
+`lspRequest`            Query an attached LSP client. Proposed edits are
+                        returned to Pi for review and never applied directly.
+                        The servers operation reports initializing, indexing,
+                        ready or unknown. Unknown is not a readiness guarantee.
+                        Pi can wait for status using lsp_wait_ready without
+                        replaying the original request.
+
+For rust-analyzer, advertise experimental.serverStatusNotification in client
+capabilities and forward experimental/serverStatus notifications to
+require("pi-ide.readiness").server_status(err, params, ctx).
+This is optional and the plugin does not replace existing LSP handlers.
+
 ==============================================================================
 NOTIFICATIONS                                            *pi-ide-notifications*
 
 `selection_changed` reports the current file, cursor position, and selection
 on cursor movement, mode change, buffer entry, and text change. It is
-debounced at 100ms to avoid flooding the client during rapid editing.
+debounced at 100ms to avoid flooding the client during rapid editing. For an
+ordinary buffer, it includes whether the buffer has unsaved modifications.
+
+`walkthrough_changed` reports the active stop or that the tour ended to the
+client that started it.
 
 `review_resolved` tells the client that opened a staged review whether the
 user accepted or rejected it. On acceptance, it includes the final contents.

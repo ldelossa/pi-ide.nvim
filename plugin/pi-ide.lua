@@ -5,6 +5,20 @@ vim.api.nvim_create_user_command("PiStart", function() require("pi-ide").start()
 vim.api.nvim_create_user_command("PiStop", function() require("pi-ide").stop() end, {})
 vim.api.nvim_create_user_command("PiStatus", function() require("pi-ide").status() end, {})
 
+for name, action in pairs({ PiWalkNext = "next", PiWalkPrev = "back", PiWalkEnd = "end" }) do
+	local function move()
+		local ok, result = pcall(require("pi-ide.navigation").move, action)
+		if not ok then
+			vim.notify(type(result) == "table" and result.message or tostring(result), vim.log.levels.WARN)
+		elseif not result then
+			vim.notify("No walkthrough stop in that direction", vim.log.levels.INFO)
+		end
+	end
+	vim.api.nvim_create_user_command(name, move, {})
+	vim.keymap.set("n", "<Plug>(" .. name .. ")", move, { desc = "Pi walkthrough: " .. action })
+end
+vim.api.nvim_create_user_command("PiWalkDismiss", function() require("pi-ide.navigation").dismiss() end, {})
+
 vim.api.nvim_create_autocmd("VimLeavePre", {
 	callback = function()
 		pcall(function() require("pi-ide").stop() end)
