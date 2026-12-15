@@ -240,32 +240,50 @@ tools.revealFile = {
 	end,
 }
 
+local revision = { type = "integer", minimum = 0 }
+
+local function walkthrough_reply(client, result)
+	if client.walk_state then return marker(result, vim.json.encode(client.walk_state)) end
+	return marker(result)
+end
+
 tools.startWalkthrough = {
 	schema = {
 		description = "Start a user-paced walkthrough with an optional editor note at each stop.",
 		inputSchema = input_schema({
-			id = { type = "string" }, title = { type = "string" }, show_notes = { type = "boolean" },
+			id = { type = "string" }, title = { type = "string" }, show_notes = { type = "boolean" }, expectedRevision = revision,
 			stops = { type = "array", minItems = 1, maxItems = 100, items = input_schema(
 				vim.tbl_extend("error", location, { note = { type = "string" } }), { "path", "line", "note" }) },
 		}, { "id", "title", "show_notes", "stops" }),
 	},
 	handler = function(params, client)
+		if not navigation.matches(client, params, true) then return walkthrough_reply(client, "WALKTHROUGH_STALE") end
 		navigation.start(params, client)
-		return marker("WALKTHROUGH_STARTED")
+		return walkthrough_reply(client, "WALKTHROUGH_STARTED")
 	end,
 }
 
 tools.navigateWalkthrough = {
 	schema = {
 		description = "Navigate the calling client's active walkthrough.",
-		inputSchema = input_schema({ action = { type = "string", enum = { "next", "back", "end", "jump" } }, index = positive_integer }, { "action" }),
+		inputSchema = input_schema({
+			action = { type = "string", enum = { "next", "back", "end", "jump", "dismiss", "peek", "status" } },
+			index = positive_integer, id = { type = "string" }, expectedRevision = revision,
+		}, { "action" }),
 	},
 	handler = function(params, client)
+		if params.action == "status" then return walkthrough_reply(client, "WALKTHROUGH_STATUS") end
+		if not navigation.matches(client, params) then return walkthrough_reply(client, "WALKTHROUGH_STALE") end
 		if params.action == "jump" then
 			navigation.jump(params.index, client)
-			return marker("WALKTHROUGH_MOVED")
+		elseif params.action == "dismiss" then
+			navigation.dismiss(client)
+		elseif params.action == "peek" then
+			if not navigation.peek(client) then return walkthrough_reply(client, "WALKTHROUGH_NO_ROOM") end
+		elseif not navigation.move(params.action, client) then
+			return walkthrough_reply(client, "WALKTHROUGH_BOUNDARY")
 		end
-		return marker(navigation.move(params.action, client) and "WALKTHROUGH_MOVED" or "WALKTHROUGH_BOUNDARY")
+		return walkthrough_reply(client, "WALKTHROUGH_MOVED")
 	end,
 }
 

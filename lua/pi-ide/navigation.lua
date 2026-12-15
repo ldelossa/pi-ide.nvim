@@ -91,12 +91,51 @@ function M.reveal(stop)
 	return win
 end
 
-function M.dismiss()
-	peek.close()
+-- A revision belongs to the owning connection, not the stop. It survives
+-- replacement and end, so delayed operations cannot target a later tour.
+local function publish(tour, origin, change)
+	local client = tour.client
+	local stop = tour.stops[tour.index]
+	local state = { id = tour.id }
+	if change == "end" then
+		state.ended = true
+	else
+		state.title, state.index, state.total = tour.title, tour.index, #tour.stops
+		state.path, state.line, state.column = stop.path, stop.line, stop.column
+		state.note, state.noteShown, state.origin = stop.note, tour.note_shown, origin
+	end
+	if tour.sync then
+		client.walk_revision = (client.walk_revision or 0) + 1
+		state.revision, state.change = client.walk_revision, change
+		state.peekVisible = change ~= "end" and peek.is_open()
+		client.walk_state = state
+	elseif change == "visibility" then
+		return -- older Pi clients treat every notification as a visit
+	end
+	require("pi-ide.server.init").send_notification(client, "walkthrough_changed", state)
 end
 
-local function notify(tour, state)
-	require("pi-ide.server.init").send_notification(tour.client, "walkthrough_changed", state)
+local function hidden(tour)
+	if active == tour and tour.visible then
+		tour.visible = false
+		publish(tour, tour.dismiss_origin or "editor", "visibility")
+	end
+end
+
+function M.dismiss(client)
+	if client and (not active or client.id ~= active.client.id) then fail("No active walkthrough for this session") end
+	if active then active.dismiss_origin = client and "pi" or "editor" end
+	peek.close()
+	if active then active.dismiss_origin = nil end
+end
+
+function M.matches(client, params, starting)
+	if not starting and active and active.client.id ~= client.id then fail("No active walkthrough for this session") end
+	if params.expectedRevision == nil then
+		return not client.walk_revision
+	end
+	return params.expectedRevision == (client.walk_revision or 0)
+		and (starting or (active ~= nil and params.id == active.id))
 end
 
 local jump
@@ -111,20 +150,18 @@ local function enter(tour, index, origin)
 		fail(("Stop %d: %s. Choose another stop explicitly with :PiWalkJump N."):format(index, reason))
 	end
 	active = tour
-	tour.index = index
+	tour.index, tour.visible = index, false
 	local shown = false
 	if tour.show_notes then
-		shown = peek.show(win, tour, jump)
+		shown = peek.show(win, tour, jump, hidden)
 		if shown and in_peek and vim.api.nvim_win_is_valid(focused) then vim.api.nvim_set_current_win(focused) end
 	else
 		peek.close()
 	end
 	-- Publish the final source before Pi starts its next model request.
 	selection.update()
-	notify(tour, {
-		id = tour.id, title = tour.title, index = index, total = #tour.stops,
-		path = stop.path, line = stop.line, column = stop.column, note = stop.note, noteShown = shown, origin = origin,
-	})
+	tour.note_shown, tour.visible = shown, shown
+	publish(tour, origin, "visit")
 end
 
 jump = function(index, client)
@@ -137,14 +174,27 @@ end
 
 M.jump = jump
 
+function M.explain()
+	local tour = active
+	if not tour then fail("No active walkthrough for this session") end
+	require("pi-ide.server.init").send_notification(tour.client, "walkthrough_explain", {
+		id = tour.id, index = tour.index, revision = tour.client.walk_revision,
+	})
+end
+
 function M.peek(client)
 	local tour = active
 	if not tour or (client and client.id ~= tour.client.id) then fail("No active walkthrough for this session") end
 	if not tour.show_notes then fail("This walkthrough has no editor notes") end
 	local win = reveal(tour.stops[tour.index])
-	if not peek.show(win, tour, jump) then return false end
-	peek.focus()
+	local was_visible = tour.visible
+	tour.visible = false
+	local shown = peek.show(win, tour, jump, hidden)
+	tour.visible = shown
+	if shown then peek.focus() end
 	selection.update()
+	if was_visible ~= shown then publish(tour, client and "pi" or "editor", "visibility") end
+	if not shown then return false end
 	return true
 end
 
@@ -161,7 +211,8 @@ function M.start(params, client)
 			fail("Each walkthrough stop needs a short note")
 		end
 	end
-	enter({ id = params.id, title = params.title, stops = params.stops, show_notes = params.show_notes, client = client }, 1, "pi")
+	enter({ id = params.id, title = params.title, stops = params.stops, show_notes = params.show_notes,
+		client = client, sync = params.expectedRevision ~= nil }, 1, "pi")
 end
 
 function M.move(action, client)
@@ -170,7 +221,7 @@ function M.move(action, client)
 	if action == "end" then
 		active = nil
 		M.dismiss()
-		notify(tour, { id = tour.id, ended = true })
+		publish(tour, client and "pi" or "editor", "end")
 		return true
 	end
 	if action ~= "next" and action ~= "back" then fail("Expected next, back, or end") end

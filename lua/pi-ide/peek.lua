@@ -5,7 +5,8 @@ local current
 local api = vim.api
 local layout_ns = api.nvim_create_namespace("pi-ide-peek")
 local highlight_ns = api.nvim_create_namespace("pi-ide-peek-hl")
-local MAX_HEIGHT = 25
+local decor = require("pi-ide.peek_style")
+local MAX_HEIGHT = 21
 
 local function clear_marks(view)
 	if view.buf and api.nvim_buf_is_valid(view.buf) then
@@ -65,7 +66,16 @@ local function anchor(win, limit)
 	end)
 end
 
-local function layout(view)
+-- Exploring the source must never pull the cursor back to the tour. Use
+-- the rendered anchor, not the current line, when the user has moved.
+local function visible_anchor(win, info, line)
+	local pos = vim.fn.screenpos(win, line, 1)
+	if pos.row == 0 then return end
+	local size = api.nvim_win_text_height(win, { start_row = line - 1, end_row = line - 1 })
+	return pos.row - info.winrow - info.winbar + size.all - size.fill
+end
+
+local function layout(view, exploring)
 	clear_marks(view)
 	local win = view.parent
 	local info = vim.fn.getwininfo(win)[1]
@@ -75,11 +85,20 @@ local function layout(view)
 	if not api.nvim__ns_set or width < 48 or rows < 6 then return nil end
 	-- Neovim includes the winbar in the configured float height. Keep the
 	-- list stable across stops and leave source context on shorter screens.
-	local height = math.min(MAX_HEIGHT, math.floor(rows * 2 / 3))
-	local row = anchor(win, rows - height - 1)
-	if not row then return nil end
+	local height = math.min(MAX_HEIGHT, math.floor(rows * 0.6))
+	local row
+	if exploring then
+		row = visible_anchor(win, info, view.tour.stops[view.tour.index].line)
+		if not row or row < 1 then return nil end
+		height = math.min(height, rows - row)
+	else
+		row = anchor(win, rows - height - 1)
+	end
+	if not row or height < 3 then return nil end
 	local list_width = math.max(20, math.floor(width * 0.33 + 0.5))
-	local base = { height = height, style = "minimal", border = "none", zindex = 45 }
+	-- Only the bottom border consumes a row. It holds the shortcut strip.
+	local base = { height = height - 1, style = "minimal", zindex = 45,
+		border = { "", "", "", "", "", { " ", "FloatFooter" }, "", "" } }
 	if detached then
 		base.relative, base.row = "editor", info.winrow - 1 + info.winbar + row
 	else
@@ -87,6 +106,8 @@ local function layout(view)
 	end
 	local note = vim.tbl_extend("force", base, { col = 0, width = width - list_width })
 	local list = vim.tbl_extend("force", base, { col = note.width, width = list_width })
+	note.footer = decor.footer(view, false, note.width)
+	list.footer = decor.footer(view, true, list.width)
 	reserve(view, view.tour.stops[view.tour.index].line - 1, height)
 	return note, list
 end
@@ -128,7 +149,9 @@ local function render(view)
 	vim.wo[view.list].winbar = section("WinBarTitle", ("%s (%d)"):format(tour.title, #tour.stops))
 	api.nvim_win_set_cursor(view.list, { tour.index, 0 })
 	vim.bo[view.note_buf].modifiable = true
-	api.nvim_buf_set_lines(view.note_buf, 0, -1, false, vim.split(stop.note, "\n", { plain = true }))
+	local lines = vim.split(stop.note, "\n", { plain = true })
+	api.nvim_buf_set_lines(view.note_buf, 0, -1, false, lines)
+	decor.highlight(view.note_buf, lines)
 	vim.bo[view.note_buf].modifiable = false
 	api.nvim_win_set_cursor(view.note, { 1, 0 })
 end
@@ -151,6 +174,7 @@ local function close(closing)
 			pcall(api.nvim_buf_delete, buf, { force = true })
 		end
 	end
+	if view.on_close then view.on_close(view.tour) end
 end
 
 function M.close() close() end
@@ -181,7 +205,7 @@ end
 local function mappings(view)
 	local function map(buf, keys, callback)
 		for _, key in ipairs(keys) do
-			vim.keymap.set("n", key, callback, { buffer = buf, nowait = true, silent = true })
+			if key then vim.keymap.set("n", key, callback, { buffer = buf, nowait = true, silent = true }) end
 		end
 	end
 	local function scroll(key)
@@ -191,29 +215,38 @@ local function mappings(view)
 			end)
 		end
 	end
-	local list, note = view.list_buf, view.note_buf
-	map(list, { "<C-u>" }, scroll("<C-y>"))
-	map(list, { "<C-d>" }, scroll("<C-e>"))
-	map(list, { "<leader>l" }, function() api.nvim_set_current_win(view.note) end)
-	map(note, { "<leader>l", "<Esc>" }, M.focus)
+	local list, note, k = view.list_buf, view.note_buf, view.keys
+	local function move(delta)
+		return function()
+			local index = view.tour.index + delta * vim.v.count1
+			if view.tour.stops[index] then jump(view, index) end
+		end
+	end
+	-- Native j/k and arrows still work through CursorMoved.
+	if k.down ~= "j" then map(list, { k.down }, move(1)) end
+	if k.up ~= "k" then map(list, { k.up }, move(-1)) end
+	map(list, { k.scroll_up }, scroll("<C-y>"))
+	map(list, { k.scroll_down }, scroll("<C-e>"))
+	map(list, { k.switch }, function() api.nvim_set_current_win(view.note) end)
+	map(note, { k.switch, "<Esc>" }, M.focus)
 	map(list, { "<Esc>" }, M.close)
 	map(list, { "<CR>", "o" }, function()
 		local index = api.nvim_win_get_cursor(view.list)[1]
 		if index == view.tour.index then M.close() else jump(view, index) end
 	end)
 	for _, buf in ipairs({ list, note }) do
-		map(buf, { "q", "Q" }, M.close)
-		map(buf, { "<Tab>" }, function() jump(view, view.tour.index + 1) end)
-		map(buf, { "<S-Tab>" }, function() jump(view, view.tour.index - 1) end)
+		map(buf, { k.dismiss }, M.close)
+		map(buf, { k.finish }, function() require("pi-ide.navigation").move("end") end)
+		map(buf, { k.next }, move(1))
+		map(buf, { k.prev }, move(-1))
 	end
 end
 
 local function resize(view)
 	if current ~= view then return end
-	if api.nvim_win_get_buf(view.parent) ~= view.buf or api.nvim_win_get_cursor(view.parent)[1] ~= view.tour.stops[view.tour.index].line then
-		return M.close()
-	end
-	local note, list = layout(view)
+	if api.nvim_win_get_buf(view.parent) ~= view.buf then return M.close() end
+	local exploring = api.nvim_get_current_win() == view.parent or api.nvim_win_get_cursor(view.parent)[1] ~= view.tour.stops[view.tour.index].line
+	local note, list = layout(view, exploring)
 	if not note then return M.close() end
 	api.nvim_win_set_config(view.note, note)
 	api.nvim_win_set_config(view.list, list)
@@ -236,6 +269,11 @@ local function watch(view)
 			vim.schedule(function()
 				if current ~= view then return end
 				local win = api.nvim_get_current_win()
+				if win == view.list or win == view.note then
+					for _, pane in ipairs({ view.note, view.list }) do
+						api.nvim_win_set_config(pane, { footer = decor.footer(view, pane == view.list, api.nvim_win_get_width(pane)) })
+					end
+				end
 				if (win ~= view.parent and win ~= view.list and win ~= view.note)
 					or api.nvim_win_get_buf(view.parent) ~= view.buf
 					or api.nvim_win_get_buf(view.list) ~= view.list_buf
@@ -291,9 +329,9 @@ local function show(view)
 	return true
 end
 
-function M.show(win, tour, on_jump)
+function M.show(win, tour, on_jump, on_close)
 	if current and (current.parent ~= win or current.tour ~= tour) then M.close() end
-	current = current or { parent = win, tour = tour, on_jump = on_jump, revision = 0 }
+	current = current or { parent = win, tour = tour, on_jump = on_jump, on_close = on_close, keys = decor.keys(), revision = 0 }
 	current.revision = current.revision + 1
 	-- A peek is optional. A UI failure must not prevent the arrival notification.
 	local ok, shown = pcall(show, current)

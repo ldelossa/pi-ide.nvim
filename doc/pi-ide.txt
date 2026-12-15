@@ -84,6 +84,10 @@ Server and walkthrough commands are installed.
 `:PiWalkJump {N}`       Jump to stop N. A missing location never advances
                         the tour automatically.
 
+                                                              *:PiWalkExplain*
+`:PiWalkExplain`        Ask Pi to explain the current stop again without
+                        moving or recording another visit.
+
                                                                   *:PiWalkEnd*
 `:PiWalkEnd`            End the active walkthrough.
 
@@ -99,19 +103,28 @@ it. The referenced source line stays highlighted above the peek.
 The peek uses the full editor width in narrow splits.
 If there is not enough room, the note remains in Pi.
 
-List:    j/k or arrows     Jump immediately and ask Pi to explain the stop.
+List:    j/k or arrows     Jump immediately. Pi explains the settled stop.
          CTRL-U / CTRL-D   Scroll the note without leaving the list.
          <Esc>, <CR>, o    Return to the current source location.
 Note:    <Esc>             Return to the list.
 Either:  <leader>l         Switch between the note and list.
          <Tab> / <S-Tab>   Next / previous stop.
-         q or Q            Dismiss the peek without ending the tour.
+         CTRL-W k          Explore source; CTRL-W p returns to the pane.
+         q                 Hide the peek, keeping the active walkthrough.
+         Q                 End the walkthrough and release its cache.
+
+The shortcut footer follows setup({ peek = { keys = { ... } } }).
+Available keys: down, up, switch, scroll_up, scroll_down, next, prev,
+dismiss and finish. For example, set switch = "<leader>h".
+Only Pi starts tours. The Pi command /ide-walk accepts next, prev, jump N,
+dismiss, peek, status and end.
 
 A separate reveal dismisses the peek without advancing the tour.
 `:PiWalkPeek` reopens it and moves focus to the stop list.
 
-Map <Plug>(PiWalkNext), <Plug>(PiWalkPrev), or <Plug>(PiWalkEnd) to your
-preferred keys. Pi settings control reveal permission and note placement.
+Map <Plug>(PiWalkNext), <Plug>(PiWalkPrev), <Plug>(PiWalkEnd), <Plug>(PiWalkPeek)
+or <Plug>(PiWalkExplain) to your preferred keys.
+Pi settings control reveal permission and note placement.
 
 ==============================================================================
 CLAUDE CODE COMPATIBILITY                                  *pi-ide-claude-code*
@@ -178,7 +191,7 @@ or wider, the panes open side by side.
 
 `revealFile`            Reveal a location without advancing the current tour.
 `startWalkthrough`      Start a user-paced tour and open its first stop.
-`navigateWalkthrough`   Move or end the calling client's active tour.
+`navigateWalkthrough`   Move, dismiss, reopen, inspect or end the active tour.
 `readEditorBuffer`      Read a loaded normal buffer, including unsaved edits.
                         Use continuation instead of offset for a clipped line.
 `lspRequest`            Query an attached LSP client. Proposed edits are
@@ -206,8 +219,13 @@ on cursor movement, mode change, buffer entry, and text change. It is
 debounced at 100ms to avoid flooding the client during rapid editing. For an
 ordinary buffer, it includes whether the buffer has unsaved modifications.
 
-`walkthrough_changed` reports the active stop or that the tour ended to the
-client that started it.
+`walkthrough_changed` reports committed stops and end to the owner.
+Clients requesting expectedRevision also get visibility changes and a
+monotonic connection revision. Stale mutations return the current state
+without changing the walkthrough.
+
+`walkthrough_explain` requests an explanation of the current stop from
+the same client using the tour ID, stop index and optional revision.
 
 `review_resolved` tells the client that opened a staged review whether the
 user accepted or rejected it. On acceptance, it includes the final contents.

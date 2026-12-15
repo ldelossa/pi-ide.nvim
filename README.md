@@ -91,28 +91,59 @@ Walkthrough commands work while a connected Pi session has a tour open:
 
 - `:PiWalkNext` and `:PiWalkPrev` move one stop.
 - `:PiWalkJump 4` goes directly to stop 4, for example when stop 3 is no longer valid.
+- `:PiWalkExplain` asks Pi to explain the current stop again without navigating.
 - `:PiWalkEnd` ends the walk. `:PiWalkDismiss` closes the peek overlay and
   `:PiWalkPeek` reopens it at the current stop.
 - No global keys are mapped by default. Map `<Plug>(PiWalkNext)`, `<Plug>(PiWalkPrev)`,
-  `<Plug>(PiWalkEnd)`, or `<Plug>(PiWalkPeek)` to your preferred keys.
+  `<Plug>(PiWalkEnd)`, `<Plug>(PiWalkExplain)`, or `<Plug>(PiWalkPeek)` to your preferred keys.
 
 When Pi requests editor notes, a glance-style peek opens over the code window.
 The right pane lists every stop in the tour; the left pane shows the current
 stop's note. The overlay reserves space below the cursor and pushes the code
 down rather than covering it.
 
-The peek keeps a stable height across stops and uses the full editor width in narrow splits.
+The peek uses at most 21 rows or 60% of the source window, including its shortcut footer.
+It uses the full editor width in narrow splits.
+Inline code, function calls, constants and fields use the current colorscheme.
 It uses Glance highlights when present, but does not require glance.nvim.
 If space is too limited, the note remains in Pi.
 
 - In the list, `j`/`k` and the arrow keys jump immediately.
-  Pi explains the selected stop and continues from there, including on revisits.
+  Pi explains the stop you settle on, not each stop you pass.
+  When the peek shows the note, Pi does not repeat it in chat.
+  Moving away can cancel a stale automatic explanation.
+  Revisits show the original note and the cached answer in Pi.
+  Use `/ide-answer` in Pi to read the full answer without another model request.
 - `<Tab>` and `<S-Tab>` move between stops from either pane.
 - `Ctrl-u` and `Ctrl-d` scroll the note from the list.
 - `<leader>l` switches panes.
   `<Esc>` in the note returns to the list.
-- `q` or `Q` dismisses either pane.
+- `Ctrl-w k` moves to the source and `Ctrl-w p` returns to the previous pane.
+  Moving the source cursor does not move the stop.
+  Scrolling the stop out of view hides the peek without ending the tour.
+- `q` hides either pane and retains the tour.
   In the list, `<Esc>`, `<CR>` or `o` returns to the current source location.
+- **`Q` now ends the walkthrough**, including its background work and explanation cache.
+  To preserve the old behavior, map `finish` to another key and `dismiss` to your preferred key.
+
+The footer uses the actual buffer mappings, including the configured leader.
+Override any of these defaults in your existing setup call:
+
+```lua
+require("pi-ide").setup({
+  peek = {
+    keys = {
+      down = "j", up = "k", switch = "<leader>l",
+      scroll_up = "<C-u>", scroll_down = "<C-d>",
+      next = "<Tab>", prev = "<S-Tab>", dismiss = "q", finish = "Q",
+    },
+  },
+})
+```
+
+Native list cursor movements (including arrows and counts) still select stops.
+Only Pi can initiate a walkthrough.
+Once it starts, you can ask Pi to navigate or use `/ide-walk next|prev|jump N|dismiss|peek|status|end`.
 
 When the peek is focused, Pi receives the source location and its unsaved-change flag.
 A standalone reveal dismisses the overlay without advancing the tour.
@@ -228,9 +259,13 @@ debounced at 100ms to avoid flooding the client during rapid editing. The
 payload includes the current file, cursor position, selected range and text if
 any, and the modified flag for ordinary buffers.
 
-The server sends `walkthrough_changed` to the tour's owning Pi session when the
-stop changes or the tour ends.
+The server sends `walkthrough_changed` only to the tour's owning Pi session.
+Clients opting into `expectedRevision` on start receive numbered snapshots on visits, visibility changes and end.
+Navigation checks the tour ID and connection revision before changing anything.
+Stale requests return the current snapshot without advancing the tour.
+Legacy clients receive only visit and end notifications.
 Each stop reports whether the editor showed the note and whether Pi or an editor action initiated the move.
+`:PiWalkExplain` sends the tour ID, stop index and negotiated revision in a separate `walkthrough_explain` notification to the same owner.
 
 ### Diff Flow
 
