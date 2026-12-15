@@ -9,6 +9,9 @@ local M = {}
 local LIST_WIDTH_FRACTION = 0.34
 local MAX_HEIGHT = 20
 
+local LIST_WINHL = "Normal:GlanceListNormal,CursorLine:GlanceListCursorLine,EndOfBuffer:GlanceListEndOfBuffer"
+local NOTE_WINHL = "Normal:GlancePreviewNormal,CursorLine:GlancePreviewCursorLine,EndOfBuffer:GlancePreviewEndOfBuffer"
+
 local state = {
 	open = false,
 	ns = nil,
@@ -66,11 +69,24 @@ local function layout(win, tour, index)
 	local list_width = math.max(24, math.floor(width * LIST_WIDTH_FRACTION))
 	local note_width = math.max(1, width - list_width)
 	local height = math.max(1, math.min(MAX_HEIGHT, parent_h - 2, note_height(tour, index, note_width)))
-	local row = math.max(0, math.min(stop.line - 1, parent_h - height - 2))
-	local base = { relative = "win", win = win, height = height, style = "minimal", border = "rounded" }
-	local note_cfg = vim.tbl_extend("force", base, { row = row, col = 0, width = note_width, focusable = false })
-	local list_cfg = vim.tbl_extend("force", base, { row = row, col = note_width, width = list_width })
-	return note_cfg, list_cfg, height, row
+
+	-- Position the peek inline with the stop line, scrolling so there is room
+	-- below for it. The cursor is already at the stop line after reveal.
+	local screen_row = vim.fn.winline()
+	if height + 2 < parent_h then
+		local scrolloff = vim.wo[win].scrolloff
+		vim.wo[win].scrolloff = 0
+		while parent_h - screen_row < height + 2 do
+			vim.api.nvim_win_call(win, function() vim.cmd([[normal! <C-e>]]) end)
+			screen_row = vim.fn.winline()
+		end
+		vim.wo[win].scrolloff = scrolloff
+	end
+
+	local base = { relative = "win", win = win, height = height, style = "minimal", border = "none", zindex = 45 }
+	local note_cfg = vim.tbl_extend("force", base, { row = screen_row - 1, col = 0, width = note_width, focusable = false })
+	local list_cfg = vim.tbl_extend("force", base, { row = screen_row - 1, col = note_width, width = list_width })
+	return note_cfg, list_cfg, height, stop.line - 1
 end
 
 local function clear_reserve()
@@ -158,7 +174,7 @@ local function setup_autocmds()
 end
 
 local function open(win, tour, index)
-	local note_cfg, list_cfg, height, row = layout(win, tour, index)
+	local note_cfg, list_cfg, height, buffer_line = layout(win, tour, index)
 
 	local list_buf = vim.api.nvim_create_buf(false, true)
 	vim.bo[list_buf].bufhidden = "wipe"
@@ -188,10 +204,13 @@ local function open(win, tour, index)
 
 	vim.wo[list_win].wrap = false
 	vim.wo[note_win].wrap = true
+	vim.wo[list_win].winhl = LIST_WINHL
+	vim.wo[note_win].winhl = NOTE_WINHL
+	vim.wo[list_win].cursorline = true
 
 	vim.api.nvim_win_set_cursor(list_win, { index, 0 })
 	render_note(index)
-	reserve(win, row, height + 2)
+	reserve(win, buffer_line, height)
 
 	setup_keymaps()
 	setup_autocmds()
@@ -201,12 +220,12 @@ end
 
 local function update(win, tour, index)
 	state.tour = tour
-	local note_cfg, list_cfg, height, row = layout(win, tour, index)
+	local note_cfg, list_cfg, height, buffer_line = layout(win, tour, index)
 	pcall(vim.api.nvim_win_set_config, state.note_win, note_cfg)
 	pcall(vim.api.nvim_win_set_config, state.list_win, list_cfg)
 	vim.api.nvim_win_set_cursor(state.list_win, { index, 0 })
 	render_note(index)
-	reserve(win, row, height + 2)
+	reserve(win, buffer_line, height)
 end
 
 function M.show(win, tour, index, on_jump)
