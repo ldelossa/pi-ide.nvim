@@ -16,6 +16,7 @@ local function current_selection()
 	-- While a walkthrough pane has focus the relevant file is its source.
 	local current = vim.api.nvim_get_current_win()
 	local win = require("pi-ide.peek").source_window(current)
+	win = require("pi-ide.code_review").source_window(win)
 	local mode = current == win and vim.api.nvim_get_mode().mode:sub(1, 1) or "n"
 	local bufnr = vim.api.nvim_win_get_buf(win)
 	local file_path = vim.b[bufnr].pi_ide_file_path or vim.api.nvim_buf_get_name(bufnr)

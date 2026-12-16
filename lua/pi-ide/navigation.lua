@@ -1,5 +1,7 @@
 local M = {}
 local active
+
+function M.active() return active ~= nil end
 local peek = require("pi-ide.peek")
 local selection = require("pi-ide.selection")
 

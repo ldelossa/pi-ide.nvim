@@ -232,6 +232,22 @@ local path_schema = { type = "string", description = "Absolute file path" }
 local positive_integer = { type = "integer", minimum = 1 }
 local location = { path = path_schema, line = positive_integer, column = positive_integer }
 
+local review = require("pi-ide.code_review")
+tools.codeReview = {
+	schema = {
+		description = "Control the owning client's pinned, local Git review.",
+		inputSchema = input_schema({
+			action = { enum = { "start", "status", "jump", "next", "back", "overview", "mark", "note", "end" } },
+			id = { type = "string" }, range = { type = "object" }, note = { type = "string" },
+			revision = { type = "integer", minimum = 0 }, index = positive_integer,
+		}, { "action" }),
+	},
+	handler = function(params, client)
+		if params.action ~= "status" then require_params(params, { "id" }) end
+		return marker(vim.json.encode(review.rpc(client, params)))
+	end,
+}
+
 tools.revealFile = {
 	schema = { description = "Reveal a file position without changing walkthrough progress.", inputSchema = input_schema(location, { "path", "line" }) },
 	handler = function(params)
@@ -395,6 +411,9 @@ function M.handle_invoke(client, params)
 	local tool = tools[tool_name]
 	if not tool then
 		return { error = { code = ERR_METHOD_NOT_FOUND, message = "Tool not found: " .. tool_name } }
+	end
+	if review.active() and (tool_name == "openDiff" or tool_name == "openReview" or tool_name == "startWalkthrough") then
+		return { error = { code = ERR_INVALID_PARAMS, message = "End the code review first." } }
 	end
 	local input = params.arguments or {}
 

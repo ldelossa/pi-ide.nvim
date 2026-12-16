@@ -63,6 +63,7 @@ function M.start(opts)
 			vim.schedule(function()
 				require("pi-ide.diff").close_client(client.id)
 				require("pi-ide.navigation").disconnect(client.id)
+				require("pi-ide.code_review").disconnect(client.id)
 				require("pi-ide.lsp").disconnect(client.id)
 			end)
 		end,
@@ -87,6 +88,7 @@ function M.stop()
 		M.state.ping_timer = nil
 	end
 	require("pi-ide.navigation").disconnect()
+	require("pi-ide.code_review").disconnect()
 	require("pi-ide.lsp").disconnect()
 	tcp_server.stop_server(M.state.server)
 	_G.pi_ide_deferred_responses = {}

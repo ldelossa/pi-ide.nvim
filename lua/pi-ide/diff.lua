@@ -3,6 +3,10 @@ local M = {}
 local active = {}
 local refreshes = {}
 
+function M.pending()
+	return next(active) ~= nil or next(refreshes) ~= nil
+end
+
 local function find_main_editor_window()
 	for _, win in ipairs(vim.api.nvim_list_wins()) do
 		local buf = vim.api.nvim_win_get_buf(win)
