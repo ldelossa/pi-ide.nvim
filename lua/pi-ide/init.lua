@@ -5,6 +5,7 @@ local lockfile = require("pi-ide.lockfile")
 local server = require("pi-ide.server.init")
 local selection = require("pi-ide.selection")
 local diff = require("pi-ide.diff")
+local owned = require("pi-ide.owned_buffers")
 
 M.state = { running = false, port = nil, lockfile_path = nil }
 M.config = {}
@@ -75,10 +76,9 @@ function M.status()
 			"  lockfile: " .. (M.state.lockfile_path or "-"),
 		}
 	end
-	local buf = vim.api.nvim_create_buf(false, true)
-	vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-	vim.bo[buf].modifiable = false
-	vim.bo[buf].bufhidden = "wipe"
+	local buffers = owned.new("status", nil, { auto_close = true })
+	local buf = buffers:ensure("status", { label = "Pi IDE status", bufhidden = "wipe" })
+	owned.set_lines(buf, lines)
 	local width = 0
 	for _, l in ipairs(lines) do
 		local w = vim.fn.strdisplaywidth(l)
@@ -86,7 +86,7 @@ function M.status()
 	end
 	width = math.max(width + 2, 32)
 	local height = #lines
-	vim.api.nvim_open_win(buf, true, {
+	local ok, result = pcall(vim.api.nvim_open_win, buf, true, {
 		relative = "editor",
 		row = math.floor((vim.o.lines - height) / 2),
 		col = math.floor((vim.o.columns - width) / 2),
@@ -97,6 +97,7 @@ function M.status()
 		title = " pi-ide status ",
 		title_pos = "center",
 	})
+	if not ok then buffers:close(); error(result) end
 end
 
 return M

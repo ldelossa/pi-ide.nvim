@@ -4,6 +4,7 @@ local active
 function M.active() return active ~= nil end
 local peek = require("pi-ide.peek")
 local selection = require("pi-ide.selection")
+local owned = require("pi-ide.owned_buffers")
 
 local function fail(message)
 	error({ code = -32602, message = message })
@@ -16,7 +17,7 @@ end
 function M.find_buffer(path)
 	local real = vim.uv.fs_realpath(path)
 	for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-		if vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].buftype == "" then
+		if vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].buftype == "" and not owned.is_virtual(buf) then
 			local name = vim.api.nvim_buf_get_name(buf)
 			if name == path or (real and vim.uv.fs_realpath(name) == real) then return buf end
 		end
@@ -32,6 +33,7 @@ local function validate(stop)
 end
 
 local function replaceable(buf)
+	if owned.is_virtual(buf) then return false end
 	-- Interactive and navigation views that a reveal must never repurpose.
 	-- Start pages, dashboards, scratch buffers and normal file buffers (including
 	-- unnamed ones) are all safe to replace, so this list is deliberately short.

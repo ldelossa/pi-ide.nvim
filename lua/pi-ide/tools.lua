@@ -2,6 +2,7 @@ local M = {}
 
 local diff = require("pi-ide.diff")
 local buffer_text = require("pi-ide.text")
+local owned = require("pi-ide.owned_buffers")
 
 local ERR_INVALID_PARAMS = -32602
 local ERR_METHOD_NOT_FOUND = -32601
@@ -29,7 +30,7 @@ local function uri_to_bufnr(uri)
 	if not uri or uri == "" then return nil end
 	local path = vim.uri_to_fname(uri)
 	for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-		if vim.api.nvim_buf_is_loaded(buf) and vim.api.nvim_buf_get_name(buf) == path then
+		if vim.api.nvim_buf_is_loaded(buf) and not owned.is_virtual(buf) and vim.api.nvim_buf_get_name(buf) == path then
 			return buf
 		end
 	end
@@ -37,6 +38,7 @@ local function uri_to_bufnr(uri)
 end
 
 local function bufnr_to_uri(bufnr)
+	if owned.is_virtual(bufnr) then return nil end
 	local name = vim.api.nvim_buf_get_name(bufnr)
 	if name == "" then return nil end
 	return vim.uri_from_fname(name)

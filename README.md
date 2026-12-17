@@ -151,6 +151,126 @@ Pi decides when to ask
 permission and whether to show the peek; there is no Neovim-side policy to keep
 in sync.
 
+## Local commit review (prototype)
+
+With the development Pi extension, use `/ide-review BASE HEAD` in Pi to review a local linear Git range.
+Both processes must use the same clean checkout.
+The overview does not switch revisions, but opening a hunk can switch that checkout into detached HEAD, including other tabs and terminals.
+End with `Q` or `:PiReview end` to safely restore the original branch or commit.
+The review never force-switches, stashes or discards changes.
+
+Review navigation buffers provide these controls:
+
+| Key | Action |
+| --- | --- |
+| `Enter` | Open a commit, file or hunk |
+| `]h` / `[h` | Next / previous hunk |
+| `m` | Toggle reviewed |
+| `L` / `1`–`3` | Cycle / select inline, stacked or split layout |
+| `N` | Hide or show the navigator |
+| `E` | Hide or reopen the explanation peek |
+| `Ctrl-u` / `Ctrl-d` | Scroll the explanation |
+| `O` | Overview / return to the current hunk |
+| `Q` | End and restore the checkout |
+
+The three layouts cycle `inline → stacked → split → inline`.
+`1` uses a left sidebar tree beside annotated source; `2` puts the parent above the current version; `3` puts the parent on the left and current version on the right.
+Stacked and split have docked commit/file/hunk selectors below the comparison.
+Use `N` to hide the inline sidebar for a source-only view without changing the hint.
+
+Review navigators, the overview chooser and the walkthrough stop list are row selectors.
+They use full-row `CursorLine` selection without a cell cursor; vertical motion and mouse clicks select rows, skipping non-action headings where applicable.
+Existing Enter actions and `h`/`l` drawer pane switching are preserved.
+Source, parent diffs, explanation text and command input retain normal cursor behavior, and user cursor settings are restored when leaving menus.
+
+From source, use `:PiReview layout NAME`, `:PiReview nav` and `:PiReview note`.
+Buffer-local shortcuts are `<LocalLeader>rl`, `<LocalLeader>rn` and `<LocalLeader>re`, plus `<LocalLeader>r1` through `r3` for layouts.
+Existing mappings are not replaced.
+
+The inline tree is dense: numbered commits (`▸ 1`, `▾ 2`), dim guides to the open commit's files and hunks, and hunk states `○` new, `·` seen, `✓` reviewed and `●` current.
+**All changes** sits above the commits and coalesces the whole range at the branch tip against the range base, with dim contributing-commit numbers per hunk from local `git blame`.
+It has its own numbering and reviewed marks; `next`/`back` do not cross between it and the commits.
+The Commits drawer of stacked/split layouts lists it first.
+`d` on a commit row (tree or Commits drawer) previews author, dates, committer when different, Git trailers as labeled fields (Co-author, Signed-off, Reviewed, Fixes, …) and the message without its trailer block beside the row; on All changes it summarizes the branch.
+A second `d` focuses the popup; cursor movement in the selector, or `q`/`Esc`/`Ctrl-[` inside, dismisses it.
+
+Pi generates larger prose about the full commit's algorithm or goal once per visited commit, available in Pi and `/ide-answer`.
+All changes gets one whole-branch explanation instead, with separate per-hunk hints and caches.
+Each opened hunk receives a separately generated, terse hint about its changed lines' contribution to that algorithm, informed by the commit explanation and pinned file context.
+Hints are not excerpts of the commit prose, and each hunk has its own cached hint.
+Adjacent-hunk navigation reuses commit prose already generated or still in progress.
+The note shares the actual walkthrough note-pane renderer: a borderless theme-aware surface, compact hunk/location header and bottom shortcut strip, without a second navigation list.
+Its height follows wrapped display rows and is capped at ten total rows including header and footer; longer notes scroll.
+The hint opens immediately before the first edited row, leaving preceding context above and changed code contiguous below.
+Removed virtual rows count as edits; an EOF-only deletion places the hint after the last real context line.
+It reserves source rows instead of covering code, preserves actual bytes/line numbers/cursor position and mirrors space at the corresponding parent edit boundary.
+The header, body and footer begin after the editor-reported number/sign/fold/status gutter and use only the text-area width, leaving the native gutter outside the annotation.
+Gutter option changes and resizing reflow cached text without changing global gutter settings.
+The peek retains shared Glance header/footer typography and remains independent of navigator visibility.
+The hint body (`PiIdeReviewHintNormal`) uses the theme’s `NormalFloat` or `Pmenu` when it stands clearly apart from the code without mimicking cursor, selection or diff line colors, otherwise a neutral tint of the theme’s own background.
+The header and footer rows share a stronger band (`PiIdeReviewHintChrome`) marking where the hint starts and ends, with `PiIdeReviewHintTitle`, `PiIdeReviewHintKey` and `PiIdeReviewHintMuted` taken from `Title`, `Special` and `Comment` and kept readable on it.
+Global Glance groups and walkthrough colors stay unchanged.
+The default follows colorscheme changes and preserves explicit user highlight overrides.
+For custom colors, set any of these groups using `nvim_set_hl`; they affect review hints only.
+Manual source exploration and async delivery do not pull the viewport back; explicit navigation/layout/reopen can reveal a nearby hunk boundary without moving the real cursor.
+Scrolling moves the hint with its hunk, hides it while partly out of view and keeps its reserved rows, so code never jumps; the parent pane keeps matching rows, and `E` in review panes or `<LocalLeader>re` in the source brings a scrolled-away hint back.
+Very small views may need the navigator hidden before the hint and context fit.
+Walkthrough peeks retain their existing below-stop placement.
+`q` hides the focused explanation and `Esc` returns to source.
+Reopening and changing layouts reuse the cached answer without another model request.
+Small windows or an offscreen anchor can leave the answer in Pi as a fallback.
+
+The gutter distinguishes added and changed lines and marks deletion boundaries without altering source bytes or line numbers.
+Commit, file and hunk counts compare each commit with its parent, not the working tree.
+File statuses use `A`, `M` and `D`.
+Icons and count columns stay aligned while long labels truncate by terminal display width.
+GitSigns colors are reused when available, but Gitsigns is not required.
+
+Review navigators are docked and use theme-colored separators.
+The walkthrough-style explanation peek remains available in all three layouts.
+If layout attachment fails, the review falls back to inline with the navigator hidden; `N` or `:PiReview nav` reopens it when space permits.
+The quiet review presentation puts subjects and filenames first, with muted revision/range metadata and compact shortcut footers.
+Metadata, spacer and footer rows are not choices.
+Long paths retain their basename, hunk line fields align and count columns remain fixed, with zero counts muted.
+Pane-local headers identify the source and parent versions without replacing user-global tabline/statusline options.
+
+Review highlight groups include `PiIdeReviewNormal`, `PiIdeReviewHeader`, `PiIdeReviewHeaderTitle`, `PiIdeReviewSelected`, `PiIdeReviewMeta`, `PiIdeReviewLine`, `PiIdeReviewCurrentCommit`, `PiIdeReviewCurrentFile`, `PiIdeReviewSeparator`, `PiIdeReviewAdded`, `PiIdeReviewChanged` and `PiIdeReviewDeleted`.
+Defaults follow native `NormalFloat`, `WinBar`, `CursorLine`, `Comment` and Git highlight groups, with no fixed palette.
+Current commit/file emphasis uses inheritable bold styling so selection backgrounds remain intact.
+The internal `PiIdeMenuCursor` highlight hides only the focused selector's cell cursor.
+
+## Virtual buffer identities and lifecycle
+
+Plugin-owned views use a common `pi-ide://` namespace with feature, session and role paths.
+For example:
+
+```text
+pi-ide://review/<id>/overview
+pi-ide://review/<id>/tree
+pi-ide://review/<id>/commits
+pi-ide://review/<id>/parent/<sha>/search.js
+pi-ide://review/<id>/hint
+pi-ide://walkthrough/<id>/stops
+pi-ide://edit/<id>/proposed/<path>
+pi-ide://status/<id>/status
+```
+
+IDs and file-path components are encoded, while pane titles and `b:pi_ide_label` provide readable roles.
+`b:pi_ide_kind`, `b:pi_ide_role` and `b:pi_ide_source_path` describe the private view without making it a real file.
+The URI is an identity, not a path to write.
+
+Private views are unlisted, non-file buffers with no swap or persistent undo file.
+Edit proposals are the deliberate exception: they stay editable `acwrite` drafts with the existing acceptance/save hooks.
+Source buffers retain their real names and user state.
+A new review creates the overview and tree only; parent/deleted snapshots, drawers and hints are allocated when needed.
+Used review panes can be hidden and reused until the session ends; owned buffers are then released after safe checkout restoration.
+Walkthrough peeks, hints and status views clean up with their own lifecycle.
+Parent snapshots use the reviewed file's syntax in their own window, and deleted-file patch views use diff syntax.
+
+Owned views are excluded from ordinary-file tools and URI listings even if marked listed manually.
+Source association still resolves review/walkthrough panes to real files, and edit snapshots/proposals retain intentional logical source context.
+The manager tracks actual ownership rather than wiping buffers by URI prefix, and preserves unrelated or explicitly repurposed user buffers.
+
 ## Architecture
 
 `pi-ide.nvim` runs a single MCP server per Neovim instance, listening on a

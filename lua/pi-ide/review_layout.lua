@@ -1,22 +1,24 @@
 -- Neovim-local presentation. This module never selects a stop or publishes a visit.
 local api = vim.api
 local checkout = require('pi-ide.review_checkout')
+local notes = require('pi-ide.review_note')
+local style = require('pi-ide.review_style')
+local owned = require('pi-ide.owned_buffers')
+local surface = require('pi-ide.peek_surface')
 local M = {}
-M.names = { 'inline', 'split', 'peek', 'stacked', 'focus' }
+M.names = { 'inline', 'stacked', 'split' }
 local presets = {
 	inline = { navigator = 'tree' },
-	split = { navigator = 'drawer', parent = 'left' },
-	peek = { navigator = 'peek' },
 	stacked = { navigator = 'drawer', parent = 'above' },
-	focus = { navigator = 'drawer' },
+	split = { navigator = 'drawer', parent = 'left' },
 }
 local headings = { 'Commits', 'Files', 'Hunks' }
 local padding = api.nvim_create_namespace('pi-ide-review-parent-spacing')
 local options = { 'wrap', 'scrollbind', 'cursorbind', 'foldmethod', 'foldenable', 'foldcolumn', 'foldlevel', 'winbar' }
 
 function M.select(s, name)
-	if name == 'next' or not name then name = M.names[vim.fn.index(M.names, s.layout) % #M.names + 1] end
-	if not presets[name] then error('Expected inline, split, peek, stacked, focus or next', 0) end
+	if name == 'next' or not name then name = M.names[(vim.fn.index(M.names, s.layout) + 1) % #M.names + 1] end
+	if not presets[name] then error('Expected inline, stacked, split or next', 0) end
 	s.layout = name
 end
 
@@ -42,13 +44,14 @@ end
 -- The checked-out source window is permanent, including when the sidebar is hidden.
 function M.detach(s)
 	local win = api.nvim_get_current_win()
-	local focus = M.column(s, win) or (win == s.before and 'before' or win)
+	local focus = M.column(s, win) or (win == s.before and 'before' or notes.source_window(win))
+	notes.close()
 	if s.saved and valid(s.right) then
 		api.nvim_win_call(s.right, function() vim.cmd('diffoff') end)
 		for _, opt in ipairs(options) do vim.wo[s.right][opt] = s.saved[opt] end
 	end
 	s.saved = nil
-	if api.nvim_buf_is_valid(s.parent) then api.nvim_buf_clear_namespace(s.parent, padding, 0, -1) end
+	if s.parent and api.nvim_buf_is_valid(s.parent) then api.nvim_buf_clear_namespace(s.parent, padding, 0, -1) end
 	close(s.before, s.parent)
 	close(s.left, s.list)
 	for i, w in ipairs(s.columns) do close(w, s.pickers[i]) end
@@ -60,34 +63,16 @@ local function picker(w, title)
 	local o = vim.wo[w]
 	o.number, o.relativenumber, o.wrap, o.cursorline = false, false, false, true
 	o.signcolumn, o.foldcolumn, o.spell = 'no', '0', false
-	o.winbar = title and ('  %#Title#' .. title .. '%*') or ''
-end
-
-local function peek_config(s, i)
-	local width, height = api.nvim_win_get_width(s.right), api.nvim_win_get_height(s.right)
-	local col = math.floor(width * (i - 1) / 3)
-	local rows = math.min(7, math.max(2, math.floor(height / 3)))
-	local cursor = api.nvim_win_call(s.right, function() return vim.fn.winline() end)
-	local top = cursor + 2
-	if top + rows + 2 > height then top = math.max(0, cursor - rows - 6) end
-	return { relative = 'win', win = s.right, row = top, col = col,
-		height = rows, width = math.max(1, math.floor(width * i / 3) - col - 2),
-		style = 'minimal', border = 'single', title = ' ' .. headings[i] .. ' ' }
-end
-
-function M.reanchor(s)
-	if navigator(s) ~= 'peek' then return end
-	for i, w in ipairs(s.columns) do
-		if valid(w) and api.nvim_win_get_config(w).relative ~= '' then
-			api.nvim_win_set_config(w, peek_config(s, i))
-		end
-	end
+	style.style(w, 'List')
+	if title then style.header(w,title) end
 end
 
 local function drawer(s)
 	local height = math.min(8, math.max(3, math.floor(api.nvim_win_get_height(s.right) / 4)))
 	local width = math.floor(api.nvim_win_get_width(s.right) / 3)
-	for i, buf in ipairs(s.pickers) do
+	for i, role in ipairs({ 'commits', 'files', 'hunks' }) do
+		local buf = s.ensure(role)
+		s.pickers[i] = buf
 		local config = i == 1 and { win = s.right, split = 'below', height = height }
 			or { win = s.columns[i - 1], split = 'right', width = width * (4 - i) }
 		local w = api.nvim_open_win(buf, false, config)
@@ -99,57 +84,68 @@ local function drawer(s)
 end
 
 local function comparison(s, h)
-	local commit = s.commits[h.ci]
+	local commit = s.scope(h.ci)
 	local key = commit.parent .. ':' .. h.path
-	if s.parent_key ~= key then
+	local parent, fresh = s.ensure('parent', { path = h.path, revision = commit.parent, label = 'Parent · ' .. vim.fn.fnamemodify(h.path, ':t'), readonly = true })
+	s.parent = parent
+	if fresh or s.parent_key ~= key then
 		local lines = h.status == 'A' and { '' } or checkout.parent_lines(s.git.root, commit.parent, h.path)
-		vim.bo[s.parent].modifiable = true
-		api.nvim_buf_set_lines(s.parent, 0, -1, false, lines)
-		vim.bo[s.parent].modifiable = false
+		owned.set_lines(s.parent, lines)
 		s.parent_key = key
 	end
 	local direction = presets[s.layout].parent
 	s.before = api.nvim_open_win(s.parent, false, { win = s.right, split = direction })
+	owned.syntax(s.before, h.path)
 	local before = vim.wo[s.before]
 	before.number, before.relativenumber = s.number, false
-	before.winbar = '  %#Directory#Parent ' .. commit.parent:sub(1,8) .. '%*  ' .. (h.status == 'A' and 'absent' or 'read only')
+	style.header(s.before,'Parent · '..vim.fn.fnamemodify(h.path,':t'),commit.parent:sub(1,8)..' · '..(h.status=='A' and 'absent' or 'read only'))
 	s.saved = {}
 	for _, opt in ipairs(options) do s.saved[opt] = vim.wo[s.right][opt] end
-	vim.wo[s.right].winbar = '  %#Title#' .. commit.oid:sub(1,8) .. '%*  ' .. (h.status == 'D' and 'deleted' or h.path:gsub('%%', '%%%%'))
 	for _, win in ipairs({ s.before, s.right }) do
 		api.nvim_win_call(win, function()
 			vim.cmd('diffthis')
 			vim.wo.foldenable, vim.wo.wrap = false, false
 		end)
 	end
-	local old = tonumber(h.patch:match('^@@ %-(%d+)')) + h.line - h.start
-	s.old_line = math.max(1, math.min(old, api.nvim_buf_line_count(s.parent)))
+	local old_start=tonumber(h.patch:match('^@@ %-(%d+)'))
+	local old=old_start+h.line-h.start
+	s.old_line=math.max(1,math.min(old,api.nvim_buf_line_count(s.parent)))
+	s.parent_note_after=old>api.nvim_buf_line_count(s.parent)
+	s.parent_note_row=math.max(0,math.min(math.max(1,old)-1,api.nvim_buf_line_count(s.parent)-1))
 	api.nvim_win_set_cursor(s.before, { s.old_line, 0 })
 	api.nvim_win_call(s.before, function() vim.cmd('normal! zz') end)
 end
 
--- Native diff filler accounts for changed text but not the note's virtual rows.
--- Reserve the same space immediately after the last unchanged parent line.
-function M.pad_note(s, height)
+-- Reserve matching rows at the parent edit boundary, including after EOF.
+function M.pad_note(s,height)
 	if not valid(s.before) then return end
-	api.nvim_buf_clear_namespace(s.parent, padding, 0, -1)
-	if height == 0 then return end
-	local blanks = {}
-	for _ = 1, height do blanks[#blanks + 1] = { { ' ' } } end
-	api.nvim_buf_set_extmark(s.parent, padding, math.max(0, s.old_line - 2), 0, { virt_lines = blanks })
+	api.nvim_buf_clear_namespace(s.parent,padding,0,-1)
+	if height==0 then return end
+	surface.reserve(s.parent,padding,s.before,s.parent_note_row,height,not s.parent_note_after)
+	if not s.parent_note_after then surface.show_above(s.before,s.parent_note_row+1) end
+end
+
+-- Scrollbind syncs lines, not the virtual rows above a line: when the source's
+-- top line is the hint anchor, give the parent the same partial padding.
+function M.follow_note(s)
+	if not valid(s.before) or not valid(s.right) or s.parent_note_after or not s.parent_note_row then return end
+	local current=api.nvim_win_call(s.right,vim.fn.winsaveview)
+	if current.topline~=s.note_line then return end
+	api.nvim_win_call(s.before,function()
+		local view=vim.fn.winsaveview()
+		if view.topline==s.parent_note_row+1 and view.topfill~=current.topfill then
+			view.topfill=current.topfill;vim.fn.winrestview(view)
+		end
+	end)
 end
 
 function M.attach(s, focus)
 	local nav = navigator(s)
 	if nav == 'tree' then
-		local width = math.max(18, math.min(40, math.floor(api.nvim_win_get_width(s.right) / 3)))
+		local width = math.max(22, math.min(48, math.floor(api.nvim_win_get_width(s.right) / 3)))
+		s.list = s.ensure('tree')
 		s.left = api.nvim_open_win(s.list, false, { split = 'left', win = s.right, width = width })
 		picker(s.left, 'Commit review')
-	elseif nav == 'peek' and api.nvim_win_get_width(s.right) >= 48 and api.nvim_win_get_height(s.right) >= 12 then
-		for i, buf in ipairs(s.pickers) do
-			s.columns[i] = api.nvim_open_win(buf, false, peek_config(s, i))
-			picker(s.columns[i])
-		end
 	elseif nav then
 		drawer(s)
 	end
@@ -159,34 +155,54 @@ function M.attach(s, focus)
 	if valid(target) and api.nvim_get_current_tabpage() == s.tab then api.nvim_set_current_win(target) end
 end
 
--- One set of column buffers serves both a docked picker and an anchored peek.
+-- Docked selectors for the paired stacked and split comparisons.
 function M.populate(s, fill, mark, preview)
 	local cur = s.stops[s.index]
 	local items = { {}, {}, {} }
-	local function add(col, label, action, value, selected)
+	local function add(col, label, action, value, selected, icon, hunks, path)
 		local entries = items[col]
-		entries[#entries + 1] = { label = label, action = action, value = value, selected = selected }
+		entries[#entries+1] = {label=label,action=action,value=value,selected=selected,icon=icon,stats=style.stats(hunks,path)}
 	end
-	for i, cm in ipairs(s.commits) do add(1, cm.oid:sub(1,7) .. ' ' .. cm.subject, 'commit', i, i == s.ci) end
+	if s.all then
+		add(1,'All changes','commit',0,s.ci==0,s.ci==0 and '▾' or '◆',s.all.hunks)
+	end
+	for i,cm in ipairs(s.commits) do
+		add(1,cm.subject,'commit',i,i==s.ci,s.git.head==cm.oid and '●' or i==s.ci and '›' or '',cm.hunks)
+	end
 	local file
-	for _, h in ipairs(s.commits[s.ci].hunks) do
-		if file ~= h.path then
-			file = h.path
-			add(2, h.status .. ' ' .. file, 'jump', file == cur.path and s.index or h.index, file == cur.path)
+	local open=s.scope(s.ci)
+	for _,h in ipairs(open.hunks) do
+		if file~=h.path then
+			file=h.path
+			add(2,file,'jump',file==cur.path and s.index or h.index,file==cur.path,h.status,open.hunks,file)
 		end
-		if file == cur.path then
-			add(3, ('%s L%d %s'):format(mark(s, h.index), h.line, preview(h)), 'jump', h.index, h.index == s.index)
-		end
+		if file==cur.path then add(3,('L%d %s'):format(h.line,preview(h)),'jump',h.index,h.index==s.index,mark(s,h.index),{h}) end
 	end
-	s.items = items
-	for col, win in ipairs(s.columns) do
-		local lines, selected = {}, 1
-		for i, entry in ipairs(items[col]) do
-			lines[i] = (entry.selected and col ~= 3 and '› ' or '  ') .. entry.label
-			if entry.selected then selected = i end
+	s.items={}
+	local kinds={'commit','file','hunk'}
+	local footers={'d Details  h/l Pane','Enter Open  N Navigator','E Hint  m Reviewed'}
+	for col,win in ipairs(s.columns) do
+		if valid(win) and api.nvim_buf_is_valid(s.pickers[col]) and api.nvim_win_get_buf(win)==s.pickers[col] then
+			local lines,colors,targets,selected={},{},{},1
+			local width=api.nvim_win_get_width(win)
+			local at,total=s.position()
+			local right=col==1 and (s.ci==0 and 'all' or ('%d/%d'):format(s.ci,#s.commits)) or col==2 and tostring(#items[2]) or ('%d/%d'):format(at,total)
+			style.header(win,headings[col],right)
+			if col==1 then lines[1]=style.fit(' '..style.range(s)..' · '..open.oid:sub(1,8),width);colors[1]='PiIdeReviewMeta'
+			elseif col==3 then lines[1]=style.fit(' '..cur.path,width);colors[1]='PiIdeReviewMeta' end
+			for _,entry in ipairs(items[col]) do
+				local row=#lines+1
+				lines[row],colors[row]=style.row(width,entry.icon,entry.label,entry.stats,0,s.digits,
+					{kind=kinds[col],current=entry.selected,line_digits=s.line_digits})
+				targets[row]=entry
+				if entry.selected then selected=row end
+			end
+			style.footer(win,lines,colors,footers[col])
+			s.items[col]=targets
+			fill(s.pickers[col],lines,colors)
+			require('pi-ide.menu').attach(win,{selectable=function(row) return targets[row]~=nil end})
+			api.nvim_win_set_cursor(win,{selected,0})
 		end
-		fill(s.pickers[col], lines, { [selected] = 'Directory' })
-		if valid(win) then api.nvim_win_set_cursor(win, { selected, 0 }) end
 	end
 end
 

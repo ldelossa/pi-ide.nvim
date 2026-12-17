@@ -60,7 +60,7 @@ The default configuration is:
 ==============================================================================
 COMMANDS                                                      *pi-ide-commands*
 
-Server and walkthrough commands are installed.
+Server, walkthrough and local commit-review commands are installed.
 
                                                                      *:PiStart*
 `:PiStart`              Start the MCP server on a random free port and write
@@ -125,6 +125,89 @@ A separate reveal dismisses the peek without advancing the tour.
 Map <Plug>(PiWalkNext), <Plug>(PiWalkPrev), <Plug>(PiWalkEnd), <Plug>(PiWalkPeek)
 or <Plug>(PiWalkExplain) to your preferred keys.
 Pi settings control reveal permission and note placement.
+
+                                                                    *:PiReview*
+`:PiReview {action}`    Control a local commit review started from Pi with
+                        /ide-review BASE HEAD.
+
+Actions: next, back, jump N, commit N, mark, overview, end.
+Presentation: layout {inline|stacked|split|next}, nav, note.
+Opening a hunk can switch the shared checkout to a detached commit.
+End restores the original branch or commit only when it is safe.
+
+Layouts: 1 inline (left tree), 2 stacked (parent above), 3 split (parent left).
+Stacked/split have docked commit/file/hunk selectors below the comparison.
+Navigator: L cycles inline -> stacked -> split; 1-3 select; N toggles navigation;
+E toggles the cached explanation; CTRL-U/D scrolls it; Q ends the review.
+Menus (review selectors, overview chooser and walkthrough stop list) select
+whole rows with CursorLine and hide the cell cursor. j/k, arrows and mouse
+placement select rows; headings/separators are skipped where applicable.
+Enter actions and h/l drawer pane switching remain unchanged. Source, diffs,
+explanations and command input retain normal cursor behavior and user settings.
+
+Source: <LocalLeader>rl cycles, rn toggles navigation, re toggles the note,
+and r1-r3 choose a layout, without replacing existing mappings.
+
+The inline tree is dense: numbered commits (▸ 1, ▾ 2), dim guides to the open
+commit's files and hunks, and hunk states ○ new, · seen, ✓ reviewed, ● current.
+All changes, above the commits, coalesces the range at the branch tip against
+the range base. Hunks show contributing commit numbers from local git blame.
+It has its own numbering and marks; next/back never cross scopes. Pi explains
+the whole branch once there, with separate per-hunk hints and caches.
+
+d on a commit row (tree or Commits drawer) previews author, dates, committer
+(when different), Git trailers as labeled fields (Co-author, Signed-off,
+Reviewed, Fixes, ...) and the message without its trailer block beside it.
+All changes shows a branch
+summary. A second d focuses it; moving the selector cursor, or q, <Esc> or
+CTRL-[ inside, dismisses it. Review position never changes.
+
+Pi generates full-commit algorithm/goal prose once per visited commit.
+Read it in Pi or /ide-answer. Each opened hunk receives a separate terse hint
+explaining its changed lines' role using commit prose and pinned file context.
+Commit prose and hunk hints have separate caches; revisits reuse both.
+In overview /ide-review explain regenerates the commit and invalidates its hints;
+on a hunk it regenerates only that hint.
+The note shares the walkthrough note renderer: no surrounding frame, a compact
+hunk/location header and a bottom shortcut strip. Height follows wrapped text,
+capped at ten total rows including header/footer; longer notes scroll.
+It opens immediately before the first edited row, leaving context above and
+changed code uninterrupted below. Removed virtual rows count as edits; EOF
+deletions put the note after the final real context line. Matching parent rows
+are reserved at its edit boundary; source bytes/cursor/line numbers do not change. Header/body/footer start
+after the actual number/sign/fold/status gutter; cached wrapping follows its
+width and resize changes without replacing global gutter options. Manual
+exploration and async delivery do not pull the viewport back. Explicit
+navigation/layout/reopen may reveal nearby context without moving the cursor.
+Scrolling moves the hint with its hunk and hides it while partly out of view;
+its reserved rows stay, so code never jumps. E in review panes, or
+<LocalLeader>re in the source, brings it back.
+Tiny views may need navigation hidden before a hint fits. Walkthrough peeks
+keep their existing below-stop placement. q hides it; <Esc> returns to source.
+Hiding, reopening or relayout never advances the review or regenerates text.
+Very small windows and offscreen anchors can leave the answer in Pi.
+
+Added/changed/deleted gutter markers and A/M/D file statuses refer to the
+selected commit against its immediate parent. Insertions/deletions are shown
+per commit, file and hunk. Icon/count columns stay fixed and labels truncate
+by display cells, including Unicode. GitSigns highlights are optional.
+The quiet navigator puts commit subjects and filenames before hash metadata.
+Parent directories, revision details and zero counts are subdued; basename
+elision and aligned hunk fields preserve useful labels in narrow windows.
+Metadata/shortcut rows are not actions. Window-local headers identify the
+review/source/parent without changing global tabline/statusline options.
+Review highlight defaults follow the active colorscheme rather than a palette.
+PiIdeReviewHintNormal uses NormalFloat or Pmenu when distinct from code and
+from cursor/selection/diff lines, else a neutral tint of Normal. Header and
+footer share the stronger PiIdeReviewHintChrome band; PiIdeReviewHintTitle,
+PiIdeReviewHintKey and PiIdeReviewHintMuted follow Title/Special/Comment.
+Defaults follow ColorScheme; explicit user overrides are preserved.
+This review-only color role leaves Glance/walkthrough/global groups unchanged.
+
+The explanation peek remains available in all three layouts. Navigators are
+docked with themed separators. Inline with its tree hidden is source-only.
+An attachment failure falls back to inline with navigation hidden; N or
+:PiReview nav reopens it when space permits.
 
 ==============================================================================
 CLAUDE CODE COMPATIBILITY                                  *pi-ide-claude-code*
@@ -244,6 +327,25 @@ discover the server by reading lockfiles in this directory and matching the
 token gates access. The token is included in the lockfile and validated on
 every connection.
 
+Virtual buffers                                              *pi-ide-buffers*
+
+Private views use pi-ide://<feature>/<session>/<role> identities, including
+review overview/tree/commits/files/hunks/parent/deleted/hint, walkthrough
+note/stops, edit original/proposed, and status. IDs/path components are encoded.
+These are buffer identities, not filesystem paths. b:pi_ide_label,
+b:pi_ide_kind, b:pi_ide_role and b:pi_ide_source_path describe the view.
+
+Views are unlisted, have no swap/persistent undo files and are created lazily.
+Read-only snapshots use nofile; editable proposals keep acwrite acceptance
+hooks, with the actual disk write still owned by the client. Parent snapshots
+get source syntax in their own window; deleted patch views use diff syntax.
+Used review panes may hide/reuse until session end. Notes/status/peek buffers
+clean up when closed. Real source names, user buffers and unsaved-state safety
+are preserved; cleanup is ownership-based, never a prefix-based bulk wipe.
+
+Virtual URIs never become ordinary-file listings or ambient fake file paths.
+Source association and intentional proposal logical-path metadata remain.
+
 ==============================================================================
 FILE LAYOUT                                                      *pi-ide-files*
 
@@ -253,6 +355,7 @@ FILE LAYOUT                                                      *pi-ide-files*
         lockfile.lua      -- auth token generation, lockfile create/remove
         logger.lua        -- vim.notify wrapper with log levels
         selection.lua     -- cursor and selection tracking
+        owned_buffers.lua -- virtual identities, ownership and lifecycle
         diff.lua          -- diff tab lifecycle and coroutine accept/reject
         tools.lua         -- MCP tool definitions and dispatch
         server/

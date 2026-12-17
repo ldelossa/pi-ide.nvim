@@ -1,6 +1,7 @@
 local M = {}
 
 local DEBOUNCE_MS = 100
+local owned = require("pi-ide.owned_buffers")
 
 local state = { server = nil, enabled = false, timer = nil, latest = nil, augroup = nil }
 
@@ -19,7 +20,9 @@ local function current_selection()
 	win = require("pi-ide.code_review").source_window(win)
 	local mode = current == win and vim.api.nvim_get_mode().mode:sub(1, 1) or "n"
 	local bufnr = vim.api.nvim_win_get_buf(win)
-	local file_path = vim.b[bufnr].pi_ide_file_path or vim.api.nvim_buf_get_name(bufnr)
+	local logical = vim.b[bufnr].pi_ide_file_path
+	if owned.is_virtual(bufnr) and not logical then return nil end
+	local file_path = logical or vim.api.nvim_buf_get_name(bufnr)
 	if file_path == "" then return nil end
 	local modified
 	if vim.bo[bufnr].buftype == "" then modified = vim.bo[bufnr].modified end

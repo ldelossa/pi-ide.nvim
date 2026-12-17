@@ -1,4 +1,5 @@
 local M = {}
+local owned = require("pi-ide.owned_buffers")
 
 local active = {}
 local refreshes = {}
@@ -13,7 +14,7 @@ local function find_main_editor_window()
 		local cfg = vim.api.nvim_win_get_config(win)
 		local floating = cfg.relative and cfg.relative ~= ""
 		local buftype = vim.bo[buf].buftype
-		if not floating and buftype ~= "terminal" and buftype ~= "prompt" then
+		if not floating and buftype ~= "terminal" and buftype ~= "prompt" and not owned.is_virtual(buf) then
 			return win
 		end
 	end
@@ -42,10 +43,16 @@ local function set_text(buf, content)
 	local eol = content:sub(-1) == "\n"
 	local lines = vim.split(dos and content:gsub("\r\n", "\n") or content, "\n", { plain = true })
 	if eol then lines[#lines] = nil end
-	vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-	vim.bo[buf].fileformat = dos and "dos" or "unix"
-	vim.bo[buf].eol = eol
-	vim.bo[buf].modified = false
+	local writable, readonly = vim.bo[buf].modifiable, vim.bo[buf].readonly
+	vim.bo[buf].modifiable, vim.bo[buf].readonly = true, false
+	local ok, err = pcall(function()
+		vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+		vim.bo[buf].fileformat = dos and "dos" or "unix"
+		vim.bo[buf].eol = eol
+		vim.bo[buf].modified = false
+	end)
+	if vim.api.nvim_buf_is_valid(buf) then vim.bo[buf].modifiable, vim.bo[buf].readonly = writable, readonly end
+	if not ok then error(err) end
 end
 
 local function get_text(buf)
@@ -229,22 +236,23 @@ local function open_diff(params, client_id, on_result, staged)
 		refresh_after_save = staged and params.refresh_after_save == true,
 	}
 	active[tab_name] = data
+	data.initial_buf = tabnew_buf
+	data.buffers = owned.new("edit", tab_name)
 
 	local old_exists = vim.fn.filereadable(params.old_file_path) == 1
 	if staged then
-		local buf = vim.api.nvim_create_buf(false, true)
+		local buf = data.buffers:ensure("original", { path = params.old_file_path, logical_path = params.old_file_path,
+			label = "Original snapshot", readonly = true })
 		data.original_buf, data.original_ephemeral = buf, true
-		vim.b[buf].pi_ide_file_path = params.old_file_path
-		vim.api.nvim_buf_set_name(buf, params.old_file_path .. " [pi-original:" .. buf .. "]")
 		set_text(buf, params.old_file_contents)
 		vim.bo[buf].modifiable = false
 		vim.api.nvim_set_current_buf(buf)
 	elseif old_exists then
 		vim.cmd("edit " .. vim.fn.fnameescape(params.old_file_path))
 	else
-		local buf = vim.api.nvim_create_buf(false, true)
+		local buf = data.buffers:ensure("original", { path = params.old_file_path, logical_path = params.old_file_path,
+			label = "Original snapshot", readonly = true })
 		data.original_buf, data.original_ephemeral = buf, true
-		vim.b[buf].pi_ide_file_path = params.old_file_path
 		vim.api.nvim_set_current_buf(buf)
 	end
 	local original_win = vim.api.nvim_get_current_win()
@@ -252,18 +260,16 @@ local function open_diff(params, client_id, on_result, staged)
 	data.original_win, data.original_buf = original_win, original_buf
 	-- :tabnew creates an empty unnamed buffer that lingers in the bufferlist.
 	-- Drop it now (skipped if :edit reused it as original_buf).
-	if tabnew_buf ~= original_buf and vim.api.nvim_buf_is_valid(tabnew_buf) then
+	if tabnew_buf ~= original_buf and vim.api.nvim_buf_is_valid(tabnew_buf)
+		and vim.api.nvim_buf_get_name(tabnew_buf) == "" and not vim.bo[tabnew_buf].modified
+		and vim.api.nvim_buf_line_count(tabnew_buf) == 1 and vim.api.nvim_buf_get_lines(tabnew_buf,0,1,false)[1] == "" then
 		pcall(vim.api.nvim_buf_delete, tabnew_buf, { force = true })
 	end
 
 	vim.cmd(vim.o.columns < 120 and "belowright split" or "vsplit")
-	local new_buf = vim.api.nvim_create_buf(false, true)
+	local new_buf = data.buffers:ensure("proposed", { path = params.new_file_path, logical_path = params.new_file_path,
+		label = "Proposed changes", buftype = "acwrite", modifiable = true })
 	data.new_buf = new_buf
-	local name = params.new_file_path .. " [pi-proposed]"
-	if vim.fn.bufexists(name) == 1 then name = name .. " " .. new_buf end
-	vim.api.nvim_buf_set_name(new_buf, name)
-	vim.b[new_buf].pi_ide_file_path = params.new_file_path
-	vim.bo[new_buf].buftype = "acwrite"
 	vim.api.nvim_set_current_buf(new_buf)
 	set_proposal(data, params.new_file_contents)
 	local ft = vim.bo[original_buf].filetype
@@ -273,11 +279,17 @@ local function open_diff(params, client_id, on_result, staged)
 			or ""
 	end
 	if ft ~= "" then
-		pcall(function() vim.bo[new_buf].filetype = ft end)
+		pcall(vim.api.nvim_buf_call, new_buf, function() vim.bo[new_buf].filetype = ft end)
 		if vim.bo[original_buf].filetype == "" then
-			pcall(function() vim.bo[original_buf].filetype = ft end)
+			pcall(vim.api.nvim_win_call, original_win, function() vim.bo[original_buf].filetype = ft end)
 		end
 	end
+	local function label(role, path)
+		local name = vim.fn.fnamemodify(path, ":t"):gsub("[%c]", " "):gsub("%%", "%%%%")
+		return "%#Title# " .. role .. "%*  %<" .. name
+	end
+	vim.wo[original_win].winbar = label(staged and "Original snapshot" or "Original", params.old_file_path)
+	vim.wo.winbar = label("Proposed", params.new_file_path)
 	-- FileType hooks may set window-local folds. Enable diff in both panes
 	-- only after those hooks have configured the buffers.
 	vim.api.nvim_win_call(original_win, function() vim.cmd("diffthis") end)
@@ -362,12 +374,12 @@ function M.cleanup(tab_name)
 		pcall(vim.cmd, "tabclose " .. num)
 	end
 
-	if data.new_buf and vim.api.nvim_buf_is_valid(data.new_buf) then
-		pcall(vim.api.nvim_buf_delete, data.new_buf, { force = true })
-	end
-
-	if data.original_ephemeral and data.original_buf and vim.api.nvim_buf_is_valid(data.original_buf) then
-		pcall(vim.api.nvim_buf_delete, data.original_buf, { force = true })
+	if data.buffers then data.buffers:close() end
+	local initial = data.initial_buf
+	if initial and vim.api.nvim_buf_is_valid(initial) and vim.api.nvim_buf_get_name(initial) == ""
+		and not vim.bo[initial].modified and vim.api.nvim_buf_line_count(initial) == 1
+		and vim.api.nvim_buf_get_lines(initial,0,1,false)[1] == "" then
+		pcall(vim.api.nvim_buf_delete, initial, { force = true })
 	end
 
 	if data.file_path and not data.refresh_after_save then
