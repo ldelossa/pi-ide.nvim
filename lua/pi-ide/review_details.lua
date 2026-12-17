@@ -174,11 +174,12 @@ function M.focus()
 	return true
 end
 
--- Open beside `owner` at its cursor row. `source` is the review source window,
--- whose palette the shared hint colors are derived against.
-function M.open(s, owner, ci, source)
+-- Show a popup beside `owner` at its cursor row. `source` is the review
+-- source window, whose palette the shared hint colors are derived against.
+-- `key` identifies the content (a commit number, or 'help'); pressing `again`
+-- on the same content focuses the popup.
+function M.show(s, owner, key, lines, marks, title, location, source, again)
 	M.close()
-	local lines, marks, title, location = M.content(s, ci)
 	local buf = s.buffers:ensure('details', { label = 'Commit details' })
 	require('pi-ide.owned_buffers').set_lines(buf, lines)
 	api.nvim_buf_clear_namespace(buf, ns, 0, -1)
@@ -189,20 +190,29 @@ function M.open(s, owner, ci, source)
 	local room = vim.o.columns - (pos[2] + api.nvim_win_get_width(owner) + 1)
 	local width = 0
 	for _, line in ipairs(lines) do width = math.max(width, vim.fn.strdisplaywidth(line)) end
-	width = math.min(math.max(width, vim.fn.strdisplaywidth(title .. '  ' .. location)) + 2, 74, room - 1)
+	width = math.max(width, vim.fn.strdisplaywidth(title .. '  ' .. location)) + 2
+	local col = pos[2] + api.nvim_win_get_width(owner) + 1
+	if room - 1 >= 24 then width = math.min(width, 74, room - 1)
+	else
+		-- No room beside a wide window (e.g. the source): overlay its right side.
+		width = math.min(width, 74, vim.o.columns - 2)
+		col = math.max(0, vim.o.columns - width - 1)
+	end
 	if width < 24 then return false end
 	local cursor = api.nvim_win_get_cursor(owner)
 	local maximum = math.max(4, math.floor(vim.o.lines / 2))
-	local config = { relative = 'editor', row = 0, col = pos[2] + api.nvim_win_get_width(owner) + 1,
+	again = again or 'd'
+	local config = { relative = 'editor', row = 0, col = col,
 		width = width, height = 2, style = 'minimal', zindex = 70, focusable = true,
-		border = hint_style.border(), footer = hint_style.footer(width, { { 'd', 'Focus' }, { 'q', 'Close' } }), footer_pos = 'left' }
+		border = hint_style.border(), footer = hint_style.footer(width, { { again, 'Focus' }, { 'q', 'Close' } }), footer_pos = 'left' }
 	local win = api.nvim_open_win(buf, false, config)
+	require('pi-ide.peek_surface').fix(win)
 	vim.wo[win].wrap, vim.wo[win].linebreak, vim.wo[win].cursorline = true, true, false
 	hint_style.apply(win, source, title, location)
 	-- Header (winbar) and footer (border) rows add two rows around the text.
 	local text = api.nvim_win_text_height(win, { max_height = maximum }).all
 	local height = math.min(text, maximum - 2)
-	-- Editor-relative: the header row sits on the commit row's screen line.
+	-- Editor-relative: the header row sits on the owner row's screen line.
 	local line = vim.fn.screenpos(owner, cursor[1], 1).row - 1
 	local total = height + 2
 	local row = math.max(0, math.min(line, vim.o.lines - vim.o.cmdheight - 1 - total))
@@ -210,7 +220,7 @@ function M.open(s, owner, ci, source)
 	api.nvim_win_set_config(win, config)
 	hint_style.pad(win)
 	local group = api.nvim_create_augroup('PiIdeReviewDetails', { clear = true })
-	current = { win = win, buf = buf, owner = owner, cursor = cursor, key = ci, group = group, config = config }
+	current = { win = win, buf = buf, owner = owner, cursor = cursor, key = key, group = group, config = config }
 	api.nvim_create_autocmd('CursorMoved', { group = group, buffer = api.nvim_win_get_buf(owner), callback = function()
 		local c = current
 		if c and not c.focused and api.nvim_get_current_win() == c.owner
@@ -224,23 +234,43 @@ function M.open(s, owner, ci, source)
 		local c = current
 		if c and (tonumber(event.match) == c.owner or tonumber(event.match) == c.win) then vim.schedule(function() if current == c then M.close() end end) end
 	end })
-	for _, key in ipairs({ 'q', '<Esc>', '<C-[>' }) do
-		vim.keymap.set('n', key, function() M.close(true) end, { buffer = buf, silent = true, nowait = true })
+	for _, k in ipairs({ 'q', '<Esc>', '<C-[>', again }) do
+		vim.keymap.set('n', k, function() M.close(true) end, { buffer = buf, silent = true, nowait = true })
 	end
-	vim.keymap.set('n', 'd', function() M.close(true) end, { buffer = buf, silent = true, nowait = true })
 	return true
 end
 
+function M.open(s, owner, ci, source, again)
+	local lines, marks, title, location = M.content(s, ci)
+	return M.show(s, owner, ci, lines, marks, title, location, source, again)
+end
+
+-- Pressing the key again on the same content focuses the open popup.
+local function refocus()
+	local footer = hint_style.footer(current.config.width, { { 'q', 'Close' }, { 'Esc', 'Back' } })
+	current.config.footer = footer
+	api.nvim_win_set_config(current.win, current.config)
+	hint_style.pad(current.win)
+	return M.focus()
+end
+
 -- `d` on a commit row: open, focus on the second press, or reopen elsewhere.
-function M.toggle(s, owner, ci, source)
-	if M.is_open() and current.owner == owner and current.key == ci then
-		local footer = hint_style.footer(current.config.width, { { 'q', 'Close' }, { 'Esc', 'Back' } })
-		current.config.footer = footer
-		api.nvim_win_set_config(current.win, current.config)
-		hint_style.pad(current.win)
-		return M.focus()
+function M.toggle(s, owner, ci, source, again)
+	if M.is_open() and current.owner == owner and current.key == ci then return refocus() end
+	return M.open(s, owner, ci, source, again)
+end
+
+-- `?`: the active review keys for this pane, in the same popup style.
+function M.help(s, owner, source, entries, again)
+	if M.is_open() and current.owner == owner and current.key == 'help' then return refocus() end
+	local lines, marks, width = {}, {}, 0
+	for _, entry in ipairs(entries) do width = math.max(width, vim.fn.strdisplaywidth(entry[1])) end
+	for _, entry in ipairs(entries) do
+		local head = entry[1] .. string.rep(' ', width - vim.fn.strdisplaywidth(entry[1]) + 2)
+		lines[#lines + 1] = head .. entry[2]
+		marks[#marks + 1] = { #lines, 0, #entry[1], 'PiIdeReviewHintKey' }
 	end
-	return M.open(s, owner, ci, source)
+	return M.show(s, owner, 'help', lines, marks, 'Review keys', '', source, again)
 end
 
 return M

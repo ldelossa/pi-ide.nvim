@@ -76,11 +76,98 @@ function M.enter(s, oid)
 	if s.head == oid then check(s) else switch(s, oid, '') end
 end
 
+-- Crash recovery: while a review owns the checkout, a small record names the
+-- original HEAD/branch and the commits it may switch to. A clean end removes
+-- it; a crash leaves it for the next start to offer a safe restore.
+local function record_path()
+	local dir = vim.env.PI_IDE_STATE_DIR or (vim.fn.stdpath('state') .. '/pi-ide')
+	return dir .. '/review-checkout.json', dir
+end
+
+local function read_records()
+	local path = record_path()
+	local file = io.open(path, 'r')
+	if not file then return {} end
+	local ok, data = pcall(vim.json.decode, file:read('*a'))
+	file:close()
+	return ok and type(data) == 'table' and data or {}
+end
+
+local function write_records(records)
+	local path, dir = record_path()
+	if next(records) == nil then os.remove(path); return end
+	vim.fn.mkdir(dir, 'p')
+	local tmp = path .. '.' .. vim.uv.os_getpid()
+	local file = assert(io.open(tmp, 'w'))
+	file:write(vim.json.encode(records))
+	file:close()
+	assert(os.rename(tmp, path))
+end
+
+function M.track(s, oids)
+	local records = read_records()
+	records[s.root] = { original = s.original, ref = s.ref, oids = oids, pid = vim.uv.os_getpid(), started = os.time() }
+	pcall(write_records, records)
+	s.tracked = true
+end
+
+local function untrack(root)
+	local records = read_records()
+	if records[root] then records[root] = nil; pcall(write_records, records) end
+end
+
+local function alive(pid)
+	return type(pid) == 'number' and pid ~= vim.uv.os_getpid() and vim.uv.kill(pid, 0) == 0
+end
+
+-- A record whose owner is gone and whose repository still sits on a review
+-- commit. Records for repositories already back on their original checkout
+-- are cleared silently.
+function M.stale(root)
+	local record = read_records()[root]
+	if not record or alive(record.pid) then return nil end
+	-- This process's own live review is not a crash.
+	if record.pid == vim.uv.os_getpid() and require('pi-ide.code_review').active() then return nil end
+	local ok, head, branch = pcall(state, root)
+	if not ok then return nil end
+	if head == record.original and branch == (record.ref or '') then untrack(root); return nil end
+	if branch ~= '' or not vim.tbl_contains(record.oids or {}, head) then return nil end
+	return record, head
+end
+
+function M.notice()
+	local ok, root = pcall(git, vim.fn.getcwd(), 'rev-parse', '--show-toplevel')
+	if not ok then return end
+	root = vim.uv.fs_realpath(root) or root
+	local record, head = M.stale(root)
+	if not record then return end
+	local target = record.ref ~= '' and record.ref:gsub('^refs/heads/', '') or record.original:sub(1, 8)
+	vim.notify(('A previous code review left %s at %s. Run :PiReview recover to restore %s.'):format(
+		vim.fn.fnamemodify(root, ':~'), head:sub(1, 8), target), vim.log.levels.WARN)
+end
+
+-- Restore the original checkout recorded by a crashed review, with the same
+-- guards as a normal switch: no unsaved buffers, a clean tree, no discards.
+function M.recover()
+	local root = vim.uv.fs_realpath(git(vim.fn.getcwd(), 'rev-parse', '--show-toplevel'))
+	local record, head = M.stale(root)
+	if not record then error('No interrupted code review to recover in this repository.', 0) end
+	local current, branch = state(root)
+	local s = { root = root, head = current, branch = branch, original = record.original, ref = record.ref or '' }
+	switch(s, s.original, s.ref)
+	untrack(root)
+	vim.notify('Restored ' .. (s.ref ~= '' and s.ref:gsub('^refs/heads/', '') or s.original:sub(1, 8)) .. ' from ' .. head:sub(1, 8) .. '.')
+end
+
 function M.restore(s)
-	if s.head == s.original and s.branch == s.ref then return end
+	if s.head == s.original and s.branch == s.ref then
+		if s.tracked then untrack(s.root) end
+		return
+	end
 	-- A user may already have restored the original checkout by hand.
 	local head, branch = state(s.root)
 	if head ~= s.original or branch ~= s.ref then switch(s, s.original, s.ref) end
+	if s.tracked then untrack(s.root) end
 end
 
 return M

@@ -94,6 +94,12 @@ function M.visible_anchor(win, info, line)
 	return pos.row - info.winrow - info.winbar + size.all - size.fill
 end
 
+-- Plugin-only panes keep their buffer: :edit, :bnext and similar fail with
+-- Neovim's standard winfixbuf error instead of hijacking the pane.
+function M.fix(win)
+	if win and api.nvim_win_is_valid(win) then pcall(api.nvim_set_option_value, 'winfixbuf', true, { scope = 'local', win = win }) end
+end
+
 function M.group(name, fallback)
 	local group = 'Glance' .. name
 	if next(api.nvim_get_hl(0, { name = group, link = false, create = false })) then return group end

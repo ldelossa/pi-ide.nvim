@@ -236,6 +236,8 @@ local function show(view)
 		owned.set_lines(view.list_buf, lines)
 		view.note = api.nvim_open_win(view.note_buf, false, note)
 		view.list = api.nvim_open_win(view.list_buf, true, list)
+		surface.fix(view.note)
+		surface.fix(view.list)
 		mappings(view)
 		watch(view)
 	end

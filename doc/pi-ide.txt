@@ -130,10 +130,13 @@ Pi settings control reveal permission and note placement.
 `:PiReview {action}`    Control a local commit review started from Pi with
                         /ide-review BASE HEAD.
 
-Actions: next, back, jump N, commit N, mark, overview, end.
+Actions: next, back, next_unreviewed, back_unreviewed, jump N, commit N,
+mark, overview, help, end, recover.
 Presentation: layout {inline|stacked|split|next}, nav, note.
 Opening a hunk can switch the shared checkout to a detached commit.
 End restores the original branch or commit only when it is safe.
+recover restores a checkout left on a review commit by an editor that exited
+during a review; the next start suggests it. It never discards changes.
 
 Layouts: 1 inline (left tree), 2 stacked (parent above), 3 split (parent left).
 Stacked/split have docked commit/file/hunk selectors below the comparison.
@@ -146,7 +149,33 @@ Enter actions and h/l drawer pane switching remain unchanged. Source, diffs,
 explanations and command input retain normal cursor behavior and user settings.
 
 Source: <LocalLeader>rl cycles, rn toggles navigation, re toggles the note,
-and r1-r3 choose a layout, without replacing existing mappings.
+r? lists the keys, and r1-r3 choose a layout, without replacing existing
+mappings.
+
+]u and [u move to the next or previous unreviewed hunk in the current scope
+(commits or All changes). Commit rows show reviewed progress once started
+(2/5, then a check). Marks persist in stdpath('state')/pi-ide/reviewed.json,
+keyed by repository, commit and hunk contents. ? lists the keys of the pane.
+
+                                                        *pi-ide-review-keys*
+Keys are configurable; a value is a key, a list of keys, or false: >lua
+  require('pi-ide').setup({ review = { keys = {
+    next = 'J', back = { 'K', '[h' }, mark = 'x', help = 'g?',
+    source = { help = '<LocalLeader>h' },
+  } } })
+<
+View actions: open, next, back, next_unreviewed, back_unreviewed, mark,
+overview, details, note, nav, layout_next, layout_inline, layout_stacked,
+layout_split, pane_left, pane_right, scroll_down, scroll_up, help, quit.
+Source actions: nav, layout_next, note, layout_inline, layout_stacked,
+layout_split, help.
+
+Review windows keep their contents. Navigation panes, the hint and popups
+use 'winfixbuf'. In the review source and parent pane, another file (:edit,
+gd, gf, pickers, :b) opens in one reused exploration tab at its position and
+the review window keeps its view. End closes that tab unless it is modified.
+Binary, symlink, submodule, mode-only and empty-file changes are listed as
+non-navigable rows; a commit with only those opens its overview.
 
 The inline tree is dense: numbered commits (▸ 1, ▾ 2), dim guides to the open
 commit's files and hunks, and hunk states ○ new, · seen, ✓ reviewed, ● current.
@@ -155,7 +184,9 @@ the range base. Hunks show contributing commit numbers from local git blame.
 It has its own numbering and marks; next/back never cross scopes. Pi explains
 the whole branch once there, with separate per-hunk hints and caches.
 
-d on a commit row (tree or Commits drawer) previews author, dates, committer
+The checked-out commit is marked * in the tree (▾*2). d on any commit, file
+or hunk row (tree or drawers) previews that commit: hash, checkout state,
+author, dates, committer
 (when different), Git trailers as labeled fields (Co-author, Signed-off,
 Reviewed, Fixes, ...) and the message without its trailer block beside it.
 All changes shows a branch

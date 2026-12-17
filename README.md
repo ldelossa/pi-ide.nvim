@@ -165,13 +165,44 @@ Review navigation buffers provide these controls:
 | --- | --- |
 | `Enter` | Open a commit, file or hunk |
 | `]h` / `[h` | Next / previous hunk |
+| `]u` / `[u` | Next / previous unreviewed hunk in the current scope |
 | `m` | Toggle reviewed |
+| `d` | Details of the commit the row belongs to |
 | `L` / `1`–`3` | Cycle / select inline, stacked or split layout |
 | `N` | Hide or show the navigator |
 | `E` | Hide or reopen the explanation peek |
 | `Ctrl-u` / `Ctrl-d` | Scroll the explanation |
 | `O` | Overview / return to the current hunk |
+| `?` | Show the keys for this pane |
 | `Q` | End and restore the checkout |
+
+Commit rows show reviewed progress once started (`2/5`, then `✓`).
+Reviewed marks are remembered across sessions for the same repository, commit and hunk contents, so a rewritten commit starts fresh.
+They are stored in `stdpath('state')/pi-ide/reviewed.json`.
+
+Keys are configurable.
+Each value is a key, a list of keys, or `false` to disable it; `?` always lists the keys in effect.
+
+```lua
+require('pi-ide').setup({ review = { keys = {
+  next = 'J', back = { 'K', '[h' }, mark = 'x', help = 'g?',
+  source = { help = '<LocalLeader>h' },
+} } })
+```
+
+View actions are `open`, `next`, `back`, `next_unreviewed`, `back_unreviewed`, `mark`, `overview`, `details`, `note`, `nav`, `layout_next`, `layout_inline`, `layout_stacked`, `layout_split`, `pane_left`, `pane_right`, `scroll_down`, `scroll_up`, `help` and `quit`.
+Source actions are `nav`, `layout_next`, `note`, `layout_inline`, `layout_stacked`, `layout_split` and `help`.
+
+The review windows keep their contents.
+Navigation panes, the hint and popups use `winfixbuf`, so `:edit` or `:bnext` there fails instead of replacing the pane.
+In the review source and the parent pane, opening another file (`:edit`, `gd`, `gf`, pickers, `:b`) shows it in one reused exploration tab at the target position, and the review window keeps its own view.
+Ending the review closes that tab unless something there is modified; unsaved edits block the end like any other buffer.
+
+Binary, symlink, submodule, mode-only and empty-file changes are listed as `⊘ path · reason` rows and in the overview, but are not navigable.
+A commit with only such changes opens its overview.
+
+If Neovim exits during a review, the checkout stays on a review commit.
+The next start notices this and suggests `:PiReview recover`, which restores the original branch or commit with the usual safety checks and never discards changes.
 
 The three layouts cycle `inline → stacked → split → inline`.
 `1` uses a left sidebar tree beside annotated source; `2` puts the parent above the current version; `3` puts the parent on the left and current version on the right.
@@ -183,15 +214,16 @@ They use full-row `CursorLine` selection without a cell cursor; vertical motion 
 Existing Enter actions and `h`/`l` drawer pane switching are preserved.
 Source, parent diffs, explanation text and command input retain normal cursor behavior, and user cursor settings are restored when leaving menus.
 
-From source, use `:PiReview layout NAME`, `:PiReview nav` and `:PiReview note`.
-Buffer-local shortcuts are `<LocalLeader>rl`, `<LocalLeader>rn` and `<LocalLeader>re`, plus `<LocalLeader>r1` through `r3` for layouts.
+From source, use `:PiReview layout NAME`, `:PiReview nav`, `:PiReview note` and `:PiReview help`.
+Buffer-local shortcuts are `<LocalLeader>rl`, `<LocalLeader>rn`, `<LocalLeader>re` and `<LocalLeader>r?`, plus `<LocalLeader>r1` through `r3` for layouts.
 Existing mappings are not replaced.
 
 The inline tree is dense: numbered commits (`▸ 1`, `▾ 2`), dim guides to the open commit's files and hunks, and hunk states `○` new, `·` seen, `✓` reviewed and `●` current.
 **All changes** sits above the commits and coalesces the whole range at the branch tip against the range base, with dim contributing-commit numbers per hunk from local `git blame`.
 It has its own numbering and reviewed marks; `next`/`back` do not cross between it and the commits.
 The Commits drawer of stacked/split layouts lists it first.
-`d` on a commit row (tree or Commits drawer) previews author, dates, committer when different, Git trailers as labeled fields (Co-author, Signed-off, Reviewed, Fixes, …) and the message without its trailer block beside the row; on All changes it summarizes the branch.
+The checked-out commit is marked `*` in the tree (`▾*2`); its hash and checkout state are in the details.
+`d` on any commit, file or hunk row (tree or drawers) previews that commit's hash, author, dates, committer when different, Git trailers as labeled fields (Co-author, Signed-off, Reviewed, Fixes, …) and the message without its trailer block beside the row; on All changes it summarizes the branch.
 A second `d` focuses the popup; cursor movement in the selector, or `q`/`Esc`/`Ctrl-[` inside, dismisses it.
 
 Pi generates larger prose about the full commit's algorithm or goal once per visited commit, available in Pi and `/ide-answer`.

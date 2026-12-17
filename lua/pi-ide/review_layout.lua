@@ -60,6 +60,7 @@ function M.detach(s)
 end
 
 local function picker(w, title)
+	surface.fix(w)
 	local o = vim.wo[w]
 	o.number, o.relativenumber, o.wrap, o.cursorline = false, false, false, true
 	o.signcolumn, o.foldcolumn, o.spell = 'no', '0', false
@@ -159,15 +160,15 @@ end
 function M.populate(s, fill, mark, preview)
 	local cur = s.stops[s.index]
 	local items = { {}, {}, {} }
-	local function add(col, label, action, value, selected, icon, hunks, path)
+	local function add(col, label, action, value, selected, icon, hunks, path, suffix)
 		local entries = items[col]
-		entries[#entries+1] = {label=label,action=action,value=value,selected=selected,icon=icon,stats=style.stats(hunks,path)}
+		entries[#entries+1] = {label=label,action=action,value=value,selected=selected,icon=icon,stats=style.stats(hunks,path),suffix=suffix}
 	end
 	if s.all then
-		add(1,'All changes','commit',0,s.ci==0,s.ci==0 and '▾' or '◆',s.all.hunks)
+		add(1,'All changes','commit',0,s.ci==0,s.ci==0 and '▾' or '◆',s.all.hunks,nil,s.progress(s.all))
 	end
 	for i,cm in ipairs(s.commits) do
-		add(1,cm.subject,'commit',i,i==s.ci,s.git.head==cm.oid and '●' or i==s.ci and '›' or '',cm.hunks)
+		add(1,cm.subject,'commit',i,i==s.ci,s.git.head==cm.oid and '●' or i==s.ci and '›' or '',cm.hunks,nil,s.progress(cm))
 	end
 	local file
 	local open=s.scope(s.ci)
@@ -193,7 +194,7 @@ function M.populate(s, fill, mark, preview)
 			for _,entry in ipairs(items[col]) do
 				local row=#lines+1
 				lines[row],colors[row]=style.row(width,entry.icon,entry.label,entry.stats,0,s.digits,
-					{kind=kinds[col],current=entry.selected,line_digits=s.line_digits})
+					{kind=kinds[col],current=entry.selected,line_digits=s.line_digits,suffix=entry.suffix})
 				targets[row]=entry
 				if entry.selected then selected=row end
 			end

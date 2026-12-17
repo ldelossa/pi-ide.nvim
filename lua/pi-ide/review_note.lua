@@ -121,7 +121,7 @@ function M.reflow()
 		zindex=60,hide=true,border=hint_style.border(),footer=hint_style.footer(text_width,{{'q','Hide'},{'C-u/d','Scroll'},{'Esc','Source'}}),footer_pos='left'})
 	local scroll=M.save()
 	if api.nvim_win_is_valid(view.win) then api.nvim_win_set_config(view.win,config)
-	else view.win=api.nvim_open_win(view.buf,false,config) end
+	else view.win=api.nvim_open_win(view.buf,false,config);surface.fix(view.win) end
 	pane.render(view.win,view.buf,nil,view.title,view.location)
 	hint_style.apply(view.win,view.parent,view.title,view.location)
 	local height=pane.content_height(view.win,maximum)

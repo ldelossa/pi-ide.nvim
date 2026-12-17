@@ -10,8 +10,13 @@ end, { nargs = "+", complete = function(_, line)
 	if line:match("PiReview%s+layout%s+") then
 		return vim.list_extend(vim.deepcopy(require("pi-ide.review_layout").names), { "next" })
 	end
-	return { "overview", "commit", "jump", "next", "back", "mark", "layout", "nav", "note", "end" }
+	return { "overview", "commit", "jump", "next", "back", "next_unreviewed", "back_unreviewed", "mark", "layout", "nav", "note", "help", "end", "recover" }
 end })
+
+-- Offer to restore a checkout left behind by a review that did not end cleanly.
+local function review_notice() vim.schedule(function() pcall(require("pi-ide.review_checkout").notice) end) end
+if vim.v.vim_did_enter == 1 then review_notice()
+else vim.api.nvim_create_autocmd("VimEnter", { once = true, callback = review_notice }) end
 vim.api.nvim_create_user_command("PiStatus", function() require("pi-ide").status() end, {})
 
 for name, action in pairs({ PiWalkNext = "next", PiWalkPrev = "back", PiWalkEnd = "end" }) do
