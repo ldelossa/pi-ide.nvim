@@ -53,7 +53,22 @@ local function configure(scope, role, buf, options)
 	vim.bo[buf].bufhidden = options.bufhidden or 'hide'
 	vim.bo[buf].swapfile, vim.bo[buf].undofile = false, false
 	vim.bo[buf].modifiable, vim.bo[buf].readonly = options.modifiable == true, options.readonly == true
-	if api.nvim_buf_get_name(buf) ~= name then api.nvim_buf_set_name(buf, name) end
+	if api.nvim_buf_get_name(buf) ~= name then
+		local old = api.nvim_buf_get_name(buf)
+		api.nvim_buf_set_name(buf, name)
+		-- Renaming keeps the old name alive as an unloaded alternate-file buffer.
+		-- Buffer names are unique, so before the rename only `buf` had the old name;
+		-- an unloaded, unowned buffer with it now came from the rename. Wipe it
+		-- before it collides when the role is renamed back on a revisit.
+		if old ~= '' then
+			for _, other in ipairs(api.nvim_list_bufs()) do
+				if other ~= buf and not owned[other] and not api.nvim_buf_is_loaded(other)
+					and api.nvim_buf_get_name(other) == old then
+					pcall(api.nvim_buf_delete, other, { force = true })
+				end
+			end
+		end
+	end
 	local ft = options.filetype
 	if ft ~= nil and not options.defer_filetype and vim.bo[buf].filetype ~= ft then pcall(function() vim.bo[buf].filetype = ft end) end
 	return buf
