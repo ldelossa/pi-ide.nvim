@@ -81,17 +81,22 @@ local function mappings(buf)
 		if existing.buffer ~= 1 then vim.keymap.set('n', key, action, { buffer = buf, silent = true, nowait = true }) end
 	end
 	for _, key in ipairs(blocked) do map(key, '<Nop>') end
-	local function mouse_row()
+	-- Clicks on a selector select its row. A click anywhere else (the source,
+	-- a hint, another split) gets Neovim's normal mouse handling, since this
+	-- buffer-local mapping also runs when the target is another window.
+	local function mouse_row(key)
 		local mouse = vim.fn.getmousepos()
 		local view = views[mouse.winid]
 		if view and valid(mouse.winid, view) and mouse.line > 0 then
 			api.nvim_set_current_win(mouse.winid)
 			api.nvim_win_set_cursor(mouse.winid, { math.min(mouse.line, api.nvim_buf_line_count(view.buf)), 0 })
 			clamp(mouse.winid, view)
+		else
+			api.nvim_feedkeys(api.nvim_replace_termcodes(key, true, false, true), 'ni', false)
 		end
 	end
 	for _, key in ipairs({ '<LeftMouse>', '<LeftDrag>', '<LeftRelease>', '<S-LeftMouse>', '<2-LeftMouse>', '<3-LeftMouse>', '<4-LeftMouse>' }) do
-		map(key, mouse_row)
+		map(key, function() mouse_row(key) end)
 	end
 end
 

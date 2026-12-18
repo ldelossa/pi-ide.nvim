@@ -25,13 +25,19 @@ M.actions = {
 	{ 'scroll_down', '<C-d>', 'Scroll the hint down' },
 	{ 'scroll_up', '<C-u>', 'Scroll the hint up' },
 	{ 'help', '?', 'Show these keys' },
+	{ 'explanation', '<C-o>', 'Expand or collapse the explanation in Pi' },
 	{ 'quit', 'Q', 'End the review and restore the checkout' },
+	-- Inside the commit details popup.
+	{ 'copy', 'c', 'Copy the commit hash (details popup)' },
 }
 
 M.source_actions = {
+	{ 'note', { '<M-e>', '<LocalLeader>re' }, 'Show or hide the hunk hint' },
+	{ 'scroll_down', '<M-d>', 'Scroll the hint down' },
+	{ 'scroll_up', '<M-u>', 'Scroll the hint up' },
+	{ 'explanation', '<M-o>', 'Expand or collapse the explanation in Pi' },
 	{ 'nav', '<LocalLeader>rn', 'Show or hide navigation' },
 	{ 'layout_next', '<LocalLeader>rl', 'Next layout' },
-	{ 'note', '<LocalLeader>re', 'Show or hide the hunk hint' },
 	{ 'layout_inline', '<LocalLeader>r1', 'Inline layout' },
 	{ 'layout_stacked', '<LocalLeader>r2', 'Stacked layout' },
 	{ 'layout_split', '<LocalLeader>r3', 'Split layout' },

@@ -239,8 +239,9 @@ tools.codeReview = {
 	schema = {
 		description = "Control the owning client's pinned, local Git review.",
 		inputSchema = input_schema({
-			action = { enum = { "start", "status", "jump", "next", "back", "overview", "mark", "note", "end" } },
+			action = { enum = { "start", "status", "jump", "next", "back", "overview", "mark", "note", "progress", "end" } },
 			id = { type = "string" }, range = { type = "object" }, note = { type = "string" },
+			progress = { type = "string", maxLength = 120 }, overview = { type = "boolean" }, commit = { type = "integer", minimum = 0 },
 			revision = { type = "integer", minimum = 0 }, index = positive_integer,
 		}, { "action" }),
 	},

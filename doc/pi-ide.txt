@@ -148,7 +148,10 @@ placement select rows; headings/separators are skipped where applicable.
 Enter actions and h/l drawer pane switching remain unchanged. Source, diffs,
 explanations and command input retain normal cursor behavior and user settings.
 
-Source: <LocalLeader>rl cycles, rn toggles navigation, re toggles the note,
+Source: <M-e> toggles the hint, <M-d>/<M-u> scroll it and <M-o> expands the
+explanation card in Pi (CTRL-O in review panes, like Pi's Ctrl+O). Showing
+the hint never takes focus; its footer lists the keys for the focused
+window. <LocalLeader>rl cycles, rn toggles navigation, re toggles the note,
 r? lists the keys, and r1-r3 choose a layout, without replacing existing
 mappings.
 
@@ -166,9 +169,10 @@ Keys are configurable; a value is a key, a list of keys, or false: >lua
 <
 View actions: open, next, back, next_unreviewed, back_unreviewed, mark,
 overview, details, note, nav, layout_next, layout_inline, layout_stacked,
-layout_split, pane_left, pane_right, scroll_down, scroll_up, help, quit.
-Source actions: nav, layout_next, note, layout_inline, layout_stacked,
-layout_split, help.
+layout_split, pane_left, pane_right, scroll_down, scroll_up, help,
+explanation, quit, copy (details popup).
+Source actions: note, scroll_down, scroll_up, explanation, nav, layout_next,
+layout_inline, layout_stacked, layout_split, help.
 
 Review windows keep their contents. Navigation panes, the hint and popups
 use 'winfixbuf'. In the review source and parent pane, another file (:edit,
@@ -185,13 +189,16 @@ It has its own numbering and marks; next/back never cross scopes. Pi explains
 the whole branch once there, with separate per-hunk hints and caches.
 
 The checked-out commit is marked * in the tree (▾*2). d on any commit, file
-or hunk row (tree or drawers) previews that commit: hash, checkout state,
-author, dates, committer
-(when different), Git trailers as labeled fields (Co-author, Signed-off,
-Reviewed, Fixes, ...) and the message without its trailer block beside it.
-All changes shows a branch
-summary. A second d focuses it; moving the selector cursor, or q, <Esc> or
-CTRL-[ inside, dismisses it. Review position never changes.
+or hunk row (tree or drawers) previews that commit: the subject in the
+header with hash and position, author, authored time, committer when
+different, every Git trailer as a labeled field, and the checkout state.
+Below a rule, the message is reflowed to the popup width; code, lists,
+quotes and long URLs keep their lines. All changes shows a branch summary
+with each commit's short hash. c copies the hash (or range) to the
+clipboard and unnamed register (review.keys.copy). A second d focuses it;
+the footer shows a scroll position for long messages. Moving the selector
+cursor, or q, <Esc> or CTRL-[ inside, dismisses it. Review position never
+changes.
 
 Pi generates full-commit algorithm/goal prose once per visited commit.
 Read it in Pi or /ide-answer. Each opened hunk receives a separate terse hint
@@ -227,6 +234,9 @@ Parent directories, revision details and zero counts are subdued; basename
 elision and aligned hunk fields preserve useful labels in narrow windows.
 Metadata/shortcut rows are not actions. Window-local headers identify the
 review/source/parent without changing global tabline/statusline options.
+After about 1.5 s of waiting, the source/overview header also shows what Pi
+is preparing ("preparing hint · 3s"); it clears on arrival, and a failure
+stays until the next move. No rows are reserved, so code does not move.
 Review highlight defaults follow the active colorscheme rather than a palette.
 PiIdeReviewHintNormal uses NormalFloat or Pmenu when distinct from code and
 from cursor/selection/diff lines, else a neutral tint of Normal. Header and

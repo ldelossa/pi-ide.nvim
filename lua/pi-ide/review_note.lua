@@ -54,6 +54,26 @@ function M.source_window(win) return M.is_window(win) and current.parent or win 
 function M.focus() if current then api.nvim_set_current_win(current.win) end end
 function M.save() return current and api.nvim_win_is_valid(current.win) and api.nvim_win_call(current.win,vim.fn.winsaveview) end
 function M.restore(view) if view and current then api.nvim_win_call(current.win,function() vim.fn.winrestview(view) end) end end
+-- Footer hints for the window that has focus: the review sets a provider
+-- so the hint lists the keys that work from there (source, panes, or inside).
+local inside_hints={{'q','Hide'},{'C-d/u','Scroll'},{'Esc','Back'}}
+M.hints=function() return inside_hints end
+function M.set_hints(fn) M.hints=fn or function() return inside_hints end end
+
+local function footer_for(view,width)
+	local win=api.nvim_get_current_win()
+	local hints=win==view.win and inside_hints or M.hints(win)
+	return hint_style.footer(width,hints)
+end
+
+function M.refresh_footer()
+	local view=current
+	if not view or not view.config or not api.nvim_win_is_valid(view.win) then return end
+	view.config.footer=footer_for(view,view.config.width)
+	pcall(api.nvim_win_set_config,view.win,view.config)
+	hint_style.pad(view.win)
+end
+
 function M.scroll(key)
 	if current then api.nvim_win_call(current.win,function() vim.cmd.normal({args={'5'..vim.keycode(key)},bang=true}) end) end
 end
@@ -118,7 +138,7 @@ function M.reflow()
 	local maximum=math.min(10,math.floor(info.height*0.6))
 	if maximum<3 then M.close();return false end
 	local config=pane.config({relative='win',win=view.parent,row=0,col=info.textoff,width=text_width,height=maximum-1,
-		zindex=60,hide=true,border=hint_style.border(),footer=hint_style.footer(text_width,{{'q','Hide'},{'C-u/d','Scroll'},{'Esc','Source'}}),footer_pos='left'})
+		zindex=60,hide=true,border=hint_style.border(),footer=footer_for(view,text_width),footer_pos='left'})
 	local scroll=M.save()
 	if api.nvim_win_is_valid(view.win) then api.nvim_win_set_config(view.win,config)
 	else view.win=api.nvim_open_win(view.buf,false,config);surface.fix(view.win) end
@@ -192,6 +212,10 @@ function M.show(parent,line,text,title,changed,hidden,location,buffers,reveal,af
 		view.group=api.nvim_create_augroup('PiIdeReviewNote',{clear=true})
 		api.nvim_create_autocmd('WinClosed',{group=view.group,pattern=tostring(view.win),callback=function()
 			vim.schedule(function() if current==view then M.close(true) end end)
+		end})
+		-- The footer follows focus: different keys work from the source, the panes and inside.
+		api.nvim_create_autocmd('WinEnter',{group=view.group,callback=function()
+			if current==view then M.refresh_footer() end
 		end})
 	end
 	-- An open but scrolled-away pane is not "shown"; it returns with the hunk.

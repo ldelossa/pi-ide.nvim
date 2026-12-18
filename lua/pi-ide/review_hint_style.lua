@@ -8,6 +8,13 @@ local roles = {
 	muted = 'PiIdeReviewHintMuted',
 	key = 'PiIdeReviewHintKey',
 	chrome = 'PiIdeReviewHintChrome',
+	-- Body text roles (on the body surface, not the band): dimmed text,
+	-- accents, the checked-out state, code and rules.
+	subtle = 'PiIdeReviewHintSubtle',
+	accent = 'PiIdeReviewHintAccent',
+	added = 'PiIdeReviewHintAdded',
+	code = 'PiIdeReviewHintCode',
+	rule = 'PiIdeReviewHintRule',
 }
 local generated = {}
 local source
@@ -131,6 +138,11 @@ local function palette()
 		title=accent({'Title','Function','Directory'},chrome,4.0,readable(normal.fg,chrome,4.5)),
 		key=accent({'Special','Title','Function'},chrome,4.0,readable(normal.fg,chrome,4.5)),
 		muted=readable(muted,chrome,3.0),
+		subtle=readable(muted,bg,3.0),
+		accent=accent({'Special','Title','Function'},bg,3.5,fg),
+		added=accent({'Added','DiffAdded','diffAdded','GitSignsAdd','DiagnosticOk','String'},bg,3.0,fg),
+		code=accent({'String','Constant','Special'},bg,3.5,fg),
+		rule=mix(readable(muted,bg,1.6),bg,0.35),
 	}
 end
 
@@ -151,13 +163,19 @@ local function refresh()
 	body.default,body.link,body.ctermfg,body.ctermbg=nil,nil,nil,nil
 	if colors then body.fg,body.bg=colors.fg,colors.bg else
 		local popup=get('Pmenu');body.fg,body.bg=popup.fg or base.fg,popup.bg or base.bg
-		colors={bg=body.bg,fg=body.fg,chrome=body.bg,title=body.fg,key=body.fg,muted=body.fg}
+		colors={bg=body.bg,fg=body.fg,chrome=body.bg,title=body.fg,key=body.fg,muted=body.fg,
+			subtle=body.fg,accent=body.fg,added=body.fg,code=body.fg,rule=body.fg}
 	end
 	set('normal',body)
 	set('chrome',{fg=colors.muted,bg=colors.chrome})
 	set('title',{fg=colors.title,bg=colors.chrome,bold=true})
 	set('muted',{fg=colors.muted,bg=colors.chrome})
 	set('key',{fg=colors.key,bg=colors.chrome,bold=true})
+	set('subtle',{fg=colors.subtle,bg=colors.bg})
+	set('accent',{fg=colors.accent,bg=colors.bg,bold=true})
+	set('added',{fg=colors.added,bg=colors.bg})
+	set('code',{fg=colors.code,bg=colors.bg})
+	set('rule',{fg=colors.rule,bg=colors.bg})
 end
 
 function M.refresh()
@@ -170,7 +188,8 @@ end
 M.roles = roles
 
 -- Review footer chunks: keys and labels share the header/footer band.
-function M.footer(width,hints)
+-- right: optional text at the footer's right edge (for example a scroll position).
+function M.footer(width,hints,right)
 	local result,used={},0
 	for index,hint in ipairs(hints) do
 		-- The first key starts at the body's text column, matching the header.
@@ -181,6 +200,10 @@ function M.footer(width,hints)
 			result[#result+1]={' '..hint[2]..' ',roles.muted}
 			used=used+size
 		end
+	end
+	if right and right~='' and used+#right+2<=width then
+		result[#result+1]={string.rep(' ',width-used-vim.fn.strdisplaywidth(right)-2),roles.chrome}
+		result[#result+1]={right,roles.muted}
 	end
 	return #result>0 and result or {{' ',roles.chrome}}
 end
@@ -196,7 +219,8 @@ function M.pad(win)
 	vim.wo[win].fillchars='eob: ,fold: ,foldopen: ,foldclose: ,foldsep: '
 end
 
-function M.apply(win,parent,title,location)
+-- right: place the location at the header's right edge instead of after the title.
+function M.apply(win,parent,title,location,right)
 	source=parent
 	M.refresh()
 	local parts={}
@@ -218,7 +242,7 @@ function M.apply(win,parent,title,location)
 	if title then
 		local function clean(text) return (text:gsub('%%','%%%%'):gsub('[%c]',' ')) end
 		vim.wo[win].winbar='%#'..roles.title..'# '..clean(title)
-			..(location and ('%#'..roles.muted..'#  '..clean(location)) or '')
+			..(location and location~='' and ('%#'..roles.muted..'#'..(right and '%=' or '  ')..clean(location)..(right and ' ' or '')) or '')
 	end
 end
 

@@ -16,7 +16,13 @@ local function state(root)
 	return head, branch == 'HEAD' and '' or branch
 end
 
-local function check(s)
+-- level: 'start' scans everything once, including untracked files;
+-- 'switch' (before changing commits) checks tracked changes only, which is
+-- fast on large repositories, and leaves untracked and ignored files to Git,
+-- which refuses to overwrite them (see --no-overwrite-ignore below);
+-- 'stay' (moving within the checked-out commit) runs no worktree scan, since
+-- nothing is checked out.
+local function check(s, level)
 	local head, branch = state(s.root)
 	if head ~= s.head or branch ~= s.branch then error('HEAD changed outside the review. No switch performed.', 0) end
 	if require('pi-ide.diff').pending() then error('Finish pending edit reviews first.', 0) end
@@ -25,7 +31,9 @@ local function check(s)
 			error('Unsaved buffer: ' .. api.nvim_buf_get_name(buf), 0)
 		end
 	end
-	if git(s.root, 'status', '--porcelain=v1', '--untracked-files=normal', '--ignore-submodules=none') ~= '' then
+	if level == 'stay' then return end
+	local untracked = level == 'start' and '--untracked-files=normal' or '--untracked-files=no'
+	if git(s.root, 'status', '--porcelain=v1', untracked, '--ignore-submodules=none') ~= '' then
 		error('Working tree or index is not clean. Resolve changes before switching.', 0)
 	end
 end
@@ -35,12 +43,12 @@ function M.begin(root)
 	if here ~= root then error('Pi and Neovim must be in the same Git checkout.', 0) end
 	local head, branch = state(root)
 	local s = { root = root, head = head, branch = branch, original = head, ref = branch }
-	check(s)
+	check(s, 'start')
 	return s
 end
 
 local function switch(s, oid, branch)
-	check(s)
+	check(s, 'switch')
 	local args = { 'switch', '--no-guess', '--no-overwrite-ignore', '--no-recurse-submodules' }
 	if branch == '' then
 		vim.list_extend(args, { '--detach', oid })
@@ -73,7 +81,7 @@ function M.parent_lines(root, parent, path)
 end
 
 function M.enter(s, oid)
-	if s.head == oid then check(s) else switch(s, oid, '') end
+	if s.head == oid then check(s, 'stay') else switch(s, oid, '') end
 end
 
 -- Crash recovery: while a review owns the checkout, a small record names the

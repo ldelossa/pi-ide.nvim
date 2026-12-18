@@ -100,6 +100,17 @@ local function fill(buf, lines, highlights)
 end
 
 local function short(oid) return oid:sub(1, 8) end
+
+-- The source/overview pane header. Pi's progress text (what is being
+-- prepared, or what failed) sits before the revision metadata; it never
+-- reserves rows, so code does not move.
+local function source_header(s, title, meta)
+	if title then s.header = { title, meta } end
+	if not s.header or not api.nvim_win_is_valid(s.right) then return end
+	local right = s.header[2]
+	if s.waiting then right = s.waiting .. '  ' .. right end
+	style.header(s.right, s.header[1], right)
+end
 local function mark(s, i)
 	if i == s.index and not s.overview then return '●' end
 	if s.marks[i] then return '✓' end
@@ -230,7 +241,7 @@ local function clear_source(s)
 	end
 	s.source_keys = nil
 	if s.buf and api.nvim_buf_is_valid(s.buf) then api.nvim_buf_clear_namespace(s.buf, ns, 0, -1) end
-	s.buf, s.note = nil, nil
+	s.buf, s.note, s.waiting = nil, nil, nil
 end
 
 local function overview(s, refresh)
@@ -271,7 +282,7 @@ local function overview(s, refresh)
 	api.nvim_win_set_buf(s.right,s.summary)
 	vim.wo[s.right].number,vim.wo[s.right].relativenumber=false,false
 	vim.wo[s.right].winhl='Normal:PiIdeReviewNormal,EndOfBuffer:PiIdeReviewNormal,WinBar:PiIdeReviewHeader'
-	style.header(s.right,s.ci == 0 and 'All changes' or ('Commit %d/%d'):format(s.ci,#s.commits),short(cm.oid))
+	source_header(s,s.ci == 0 and 'All changes' or ('Commit %d/%d'):format(s.ci,#s.commits),short(cm.oid))
 	api.nvim_win_set_cursor(s.right,{view and math.min(view.lnum,#lines) or first or 1,0})
 	menu.attach(s.right,{selectable=function(row) return s.rows[row]~=nil end})
 	if view then api.nvim_win_call(s.right,function() vim.fn.winrestview(view) end) end
@@ -295,17 +306,20 @@ local function bind_source(s)
 	s.source_keys = {}
 	local _, source = keys.get()
 	local actions = {
-		nav = { 'nav' }, layout_next = { 'layout', 'next' }, note = { 'note' },
-		layout_inline = { 'layout', 'inline' }, layout_stacked = { 'layout', 'stacked' }, layout_split = { 'layout', 'split' },
-		help = { 'help' },
+		nav = function() M.command('nav') end, layout_next = function() M.command('layout', 'next') end,
+		note = function() M.command('note') end,
+		scroll_down = function() notes.scroll('<C-e>') end, scroll_up = function() notes.scroll('<C-y>') end,
+		explanation = function() M.command('explanation') end,
+		layout_inline = function() M.command('layout', 'inline') end, layout_stacked = function() M.command('layout', 'stacked') end,
+		layout_split = function() M.command('layout', 'split') end, help = function() M.command('help') end,
 	}
 	for name, list in pairs(source) do
 		for _, key in ipairs(list) do
 			-- The user's own buffer mappings always win in a real source file.
 			local occupied = api.nvim_buf_call(s.buf, function() return vim.fn.maparg(key, 'n') ~= '' end)
-			if not occupied then
+			if not occupied and actions[name] then
 				vim.keymap.set('n', key, function()
-					if active == s and api.nvim_get_current_win() == s.right then M.command(unpack(actions[name])) end
+					if active == s and api.nvim_get_current_win() == s.right then actions[name]() end
 				end, { buffer = s.buf, silent = true, desc = 'Pi review: ' .. name })
 				table.insert(s.source_keys, key)
 			end
@@ -370,7 +384,7 @@ local function draw(s, h)
 	local title = (h.status=='D' and 'Deleted · ' or '') .. vim.fn.fnamemodify(h.path, ':t')
 	local where = h.ci == 0 and short(s.all.oid) .. ' · all changes'
 		or short(s.commits[h.ci].oid) .. (' · %d/%d'):format(h.ci,#s.commits)
-	style.header(s.right,title,where)
+	source_header(s,title,where)
 	api.nvim_win_set_cursor(s.right, { anchor + 1, 0 })
 	api.nvim_win_call(s.right, function() vim.cmd('normal! zvzz') end)
 	bind_source(s)
@@ -437,6 +451,7 @@ end
 local function finish(s)
 	checkout.restore(s.git)
 	active = nil
+	notes.set_hints(nil)
 	if s.group then api.nvim_del_augroup_by_id(s.group) end
 	guard.close(s)
 	layout.detach(s)
@@ -457,7 +472,8 @@ local function move(s, action, n)
 		if s.overview then error('Open a hunk before showing its explanation.', 0) end
 		if not s.note then s.note_hidden=not s.note_hidden;notes.close()
 		elseif s.note_hidden or not notes.is_open() or notes.offscreen() then
-			s.note_hidden=false;if note(s,s.note,true) then notes.focus() end
+			-- Showing never takes focus; the hint is read and scrolled from outside.
+			s.note_hidden=false;note(s,s.note,true)
 		else s.note_hidden=true;notes.close() end
 		return
 	end
@@ -469,14 +485,14 @@ local function move(s, action, n)
 		if s.overview then error('Open a hunk before marking it.', 0) end
 		s.marks[s.index] = not s.marks[s.index] or nil
 		review_marks.save(s, s.index, s.marks[s.index])
-	elseif action == 'commit' and (s.overview or not scope(s, n).first) then
-		-- A commit with only unsupported files opens its overview, never a hunk.
+	elseif action == 'commit' then
+		-- Choosing a commit always opens its overview (also from a hunk, and for
+		-- a commit with only unsupported files); hunks are one Enter or ]h away.
 		if not s.overview then focus = layout.detach(s) end
 		s.ci = n
 		overview(s)
 	else
-		if action == 'commit' then n = s.last[n] or scope(s, n).first
-		elseif action == 'next_unreviewed' or action == 'back_unreviewed' then
+		if action == 'next_unreviewed' or action == 'back_unreviewed' then
 			-- The nearest unmarked hunk in this scope (commits or All changes), no wrap.
 			local first, last = scope_stops(s)
 			local step = action == 'next_unreviewed' and 1 or -1
@@ -527,6 +543,13 @@ local function invoke(fn)
 end
 
 function M.command(action, n)
+	if action == 'explanation' then
+		-- Pi expands or collapses its latest explanation card.
+		local s = active
+		if not s or not s.owner then vim.notify('No code review is open.', vim.log.levels.INFO) return end
+		require('pi-ide.server.init').send_notification(s.owner, 'code_review_explanation', { id = s.id })
+		return
+	end
 	if action == 'help' then
 		local s = active
 		if not s then return end
@@ -554,7 +577,7 @@ local labels = { overview = 'Review overview', tree = 'Review changes', commits 
 -- Keys that make sense in each review pane; the help popup lists the same set.
 pane_actions = {
 	common = { 'next', 'back', 'next_unreviewed', 'back_unreviewed', 'mark', 'overview', 'note', 'nav',
-		'layout_next', 'layout_inline', 'layout_stacked', 'layout_split', 'scroll_down', 'scroll_up', 'help', 'quit' },
+		'layout_next', 'layout_inline', 'layout_stacked', 'layout_split', 'scroll_down', 'scroll_up', 'help', 'explanation', 'quit' },
 	tree = { 'open', 'details' }, commits = { 'open', 'details', 'pane_right' },
 	files = { 'open', 'details', 'pane_left', 'pane_right' }, hunks = { 'open', 'details', 'pane_left' }, overview = { 'open' },
 }
@@ -615,6 +638,7 @@ local function bind_view(s, buf, role)
 		scroll_down = function() notes.scroll('<C-e>') end,
 		scroll_up = function() notes.scroll('<C-y>') end,
 		help = function() show_help(s, role) end,
+		explanation = function() M.command('explanation') end,
 		quit = function() M.command('end') end,
 		pane_left = function() shift(-1) end,
 		pane_right = function() shift(1) end,
@@ -716,6 +740,24 @@ local function start(client, p)
 		api.nvim_create_autocmd('WinClosed', { group = s.group, pattern = tostring(s.right), once = true, callback = function()
 			vim.schedule(function() if active == s then M.command('end') end end)
 		end })
+		-- The hint's footer lists the keys that work from the focused window.
+		notes.set_hints(function(win)
+			local view, source = keys.get()
+			local function label(key) return (key:gsub('^<(.*)>$', '%1')) end
+			local function pair(down, up)
+				if not down or not up then return down and label(down) or up and label(up) end
+				local a, b = label(down), label(up)
+				return a:sub(1, -2) == b:sub(1, -2) and (a .. '/' .. b:sub(-1)) or (a .. '/' .. b)
+			end
+			local info = owned.info(api.nvim_win_get_buf(win))
+			local set = info and pane_actions[info.role] and view or source
+			local hints = {}
+			if set.note[1] then hints[#hints + 1] = { label(set.note[1]), 'Hide' } end
+			local scroll = pair(set.scroll_down[1], set.scroll_up[1])
+			if scroll then hints[#hints + 1] = { scroll, 'Scroll' } end
+			if set.explanation[1] then hints[#hints + 1] = { label(set.explanation[1]), 'More in Pi' } end
+			return hints
+		end)
 		guard.install(s, {
 			busy = function() return busy or active ~= s end,
 			expected = function(win)
@@ -770,6 +812,17 @@ function M.rpc(client, p)
 			local current = p.index == nil and p.revision == s.rev or p.index ~= nil and p.index == s.index
 			if s.overview or not current then error('Stale review position. Do not retry automatically.', 0) end
 			return { shown = note(s, p.note, false) }
+		end
+		-- Progress belongs to the open hunk or overview, like a hint.
+		if p.action == 'progress' then
+			local text = p.progress
+			assert(type(text) == 'string' and #text <= 120 and not text:find('[%c]'), 'Invalid review progress')
+			local current = p.overview == true and s.overview and p.commit == s.ci
+				or p.overview == false and not s.overview and p.index == s.index
+			if not current then error('Stale review position. Do not retry automatically.', 0) end
+			s.waiting = text ~= '' and text or nil
+			source_header(s)
+			return { shown = true }
 		end
 		if p.revision ~= s.rev then error('Stale review position. Do not retry automatically.', 0) end
 		move(s, p.action, p.index)

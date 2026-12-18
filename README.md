@@ -163,15 +163,16 @@ Review navigation buffers provide these controls:
 
 | Key | Action |
 | --- | --- |
-| `Enter` | Open a commit, file or hunk |
+| `Enter` | Open a commit's overview (also from a hunk), a file or a hunk |
 | `]h` / `[h` | Next / previous hunk |
 | `]u` / `[u` | Next / previous unreviewed hunk in the current scope |
 | `m` | Toggle reviewed |
 | `d` | Details of the commit the row belongs to |
 | `L` / `1`–`3` | Cycle / select inline, stacked or split layout |
 | `N` | Hide or show the navigator |
-| `E` | Hide or reopen the explanation peek |
-| `Ctrl-u` / `Ctrl-d` | Scroll the explanation |
+| `E` | Hide or reopen the hunk hint |
+| `Ctrl-u` / `Ctrl-d` | Scroll the hint |
+| `Ctrl-o` | Expand or collapse the latest explanation card in Pi (like Pi's Ctrl+O) |
 | `O` | Overview / return to the current hunk |
 | `?` | Show the keys for this pane |
 | `Q` | End and restore the checkout |
@@ -190,8 +191,8 @@ require('pi-ide').setup({ review = { keys = {
 } } })
 ```
 
-View actions are `open`, `next`, `back`, `next_unreviewed`, `back_unreviewed`, `mark`, `overview`, `details`, `note`, `nav`, `layout_next`, `layout_inline`, `layout_stacked`, `layout_split`, `pane_left`, `pane_right`, `scroll_down`, `scroll_up`, `help` and `quit`.
-Source actions are `nav`, `layout_next`, `note`, `layout_inline`, `layout_stacked`, `layout_split` and `help`.
+View actions are `open`, `next`, `back`, `next_unreviewed`, `back_unreviewed`, `mark`, `overview`, `details`, `note`, `nav`, `layout_next`, `layout_inline`, `layout_stacked`, `layout_split`, `pane_left`, `pane_right`, `scroll_down`, `scroll_up`, `help`, `explanation`, `quit`, and `copy` (inside the details popup).
+Source actions are `note`, `scroll_down`, `scroll_up`, `explanation`, `nav`, `layout_next`, `layout_inline`, `layout_stacked`, `layout_split` and `help`.
 
 The review windows keep their contents.
 Navigation panes, the hint and popups use `winfixbuf`, so `:edit` or `:bnext` there fails instead of replacing the pane.
@@ -214,17 +215,23 @@ They use full-row `CursorLine` selection without a cell cursor; vertical motion 
 Existing Enter actions and `h`/`l` drawer pane switching are preserved.
 Source, parent diffs, explanation text and command input retain normal cursor behavior, and user cursor settings are restored when leaving menus.
 
-From source, use `:PiReview layout NAME`, `:PiReview nav`, `:PiReview note` and `:PiReview help`.
-Buffer-local shortcuts are `<LocalLeader>rl`, `<LocalLeader>rn`, `<LocalLeader>re` and `<LocalLeader>r?`, plus `<LocalLeader>r1` through `r3` for layouts.
+From source, use `:PiReview layout NAME`, `:PiReview nav`, `:PiReview note`, `:PiReview explanation` and `:PiReview help`.
+In the source, `Alt-e` hides or shows the hint, `Alt-d` / `Alt-u` scroll it and `Alt-o` expands the explanation in Pi, so the hint never needs focus; showing it never moves focus.
+Other buffer-local shortcuts are `<LocalLeader>rl`, `<LocalLeader>rn`, `<LocalLeader>re` and `<LocalLeader>r?`, plus `<LocalLeader>r1` through `r3` for layouts.
 Existing mappings are not replaced.
+The hint's footer lists the keys that work from the focused window: the source, a review pane, or the hint itself (`q` Hide, `Esc` Back).
 
 The inline tree is dense: numbered commits (`▸ 1`, `▾ 2`), dim guides to the open commit's files and hunks, and hunk states `○` new, `·` seen, `✓` reviewed and `●` current.
 **All changes** sits above the commits and coalesces the whole range at the branch tip against the range base, with dim contributing-commit numbers per hunk from local `git blame`.
 It has its own numbering and reviewed marks; `next`/`back` do not cross between it and the commits.
 The Commits drawer of stacked/split layouts lists it first.
 The checked-out commit is marked `*` in the tree (`▾*2`); its hash and checkout state are in the details.
-`d` on any commit, file or hunk row (tree or drawers) previews that commit's hash, author, dates, committer when different, Git trailers as labeled fields (Co-author, Signed-off, Reviewed, Fixes, …) and the message without its trailer block beside the row; on All changes it summarizes the branch.
-A second `d` focuses the popup; cursor movement in the selector, or `q`/`Esc`/`Ctrl-[` inside, dismisses it.
+`d` on any commit, file or hunk row (tree or drawers) previews that commit beside the row.
+The header shows the subject with the short hash and position at the right; below come the author, the authored time (relative first), the committer only when it differs, every Git trailer as a labeled field (Co-author, Signed-off, Reviewed, Fixes, …), and the checkout state.
+A thin rule separates them from the message, which is reflowed to the popup width: hard-wrapped paragraphs are rejoined, while indented code, lists, quotes and long URLs keep their lines.
+On All changes it summarizes the branch and lists each commit with its short hash.
+`c` copies the full hash (or the range) to the clipboard and the unnamed register; set `review.keys.copy` to change or disable it.
+A second `d` focuses the popup, and the footer shows a scroll position for long messages; cursor movement in the selector, or `q`/`Esc`/`Ctrl-[` inside, dismisses it.
 
 Pi generates larger prose about the full commit's algorithm or goal once per visited commit, available in Pi and `/ide-answer`.
 All changes gets one whole-branch explanation instead, with separate per-hunk hints and caches.
@@ -265,6 +272,7 @@ The quiet review presentation puts subjects and filenames first, with muted revi
 Metadata, spacer and footer rows are not choices.
 Long paths retain their basename, hunk line fields align and count columns remain fixed, with zero counts muted.
 Pane-local headers identify the source and parent versions without replacing user-global tabline/statusline options.
+When an explanation or hint takes longer than about 1.5 seconds, the source or overview header shows what Pi is preparing and for how long, for example `preparing commit explanation · 18s`; it clears when the content arrives, and a failure (`hint failed · move or /ide-review explain`) stays until you move. It never reserves rows, so code does not move.
 
 Review highlight groups include `PiIdeReviewNormal`, `PiIdeReviewHeader`, `PiIdeReviewHeaderTitle`, `PiIdeReviewSelected`, `PiIdeReviewMeta`, `PiIdeReviewLine`, `PiIdeReviewCurrentCommit`, `PiIdeReviewCurrentFile`, `PiIdeReviewSeparator`, `PiIdeReviewAdded`, `PiIdeReviewChanged` and `PiIdeReviewDeleted`.
 Defaults follow native `NormalFloat`, `WinBar`, `CursorLine`, `Comment` and Git highlight groups, with no fixed palette.

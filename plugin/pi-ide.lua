@@ -10,7 +10,7 @@ end, { nargs = "+", complete = function(_, line)
 	if line:match("PiReview%s+layout%s+") then
 		return vim.list_extend(vim.deepcopy(require("pi-ide.review_layout").names), { "next" })
 	end
-	return { "overview", "commit", "jump", "next", "back", "next_unreviewed", "back_unreviewed", "mark", "layout", "nav", "note", "help", "end", "recover" }
+	return { "overview", "commit", "jump", "next", "back", "next_unreviewed", "back_unreviewed", "mark", "layout", "nav", "note", "explanation", "help", "end", "recover" }
 end })
 
 -- Offer to restore a checkout left behind by a review that did not end cleanly.
