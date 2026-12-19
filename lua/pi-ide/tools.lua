@@ -286,12 +286,17 @@ tools.navigateWalkthrough = {
 	schema = {
 		description = "Navigate the calling client's active walkthrough.",
 		inputSchema = input_schema({
-			action = { type = "string", enum = { "next", "back", "end", "jump", "dismiss", "peek", "status" } },
+			action = { type = "string", enum = { "next", "back", "end", "jump", "dismiss", "peek", "status", "progress" } },
 			index = positive_integer, id = { type = "string" }, expectedRevision = revision,
+			progress = { type = "string", maxLength = 120 },
 		}, { "action" }),
 	},
 	handler = function(params, client)
 		if params.action == "status" then return walkthrough_reply(client, "WALKTHROUGH_STATUS") end
+		-- Progress is display only: matched by stop identity, not revision.
+		if params.action == "progress" then
+			return walkthrough_reply(client, navigation.progress(client, params) and "WALKTHROUGH_STATUS" or "WALKTHROUGH_STALE")
+		end
 		if not navigation.matches(client, params) then return walkthrough_reply(client, "WALKTHROUGH_STALE") end
 		if params.action == "jump" then
 			navigation.jump(params.index, client)

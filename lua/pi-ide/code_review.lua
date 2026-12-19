@@ -23,8 +23,15 @@ local function valid_oid(s)
 	return type(s) == 'string' and (#s == 40 or #s == 64) and s:match('^%x+$')
 end
 
+local function safe_path(path)
+	return type(path) == 'string' and path ~= '' and not path:find('^/') and not path:find('[%c]') and not ('/' .. path .. '/'):find('/%.%./')
+end
+
 local function hunk_valid(h)
-	assert(h.path ~= '' and not h.path:find('^/') and not h.path:find('[%c]') and not ('/' .. h.path .. '/'):find('/%.%./'), 'Unsafe path')
+	assert(safe_path(h.path), 'Unsafe path')
+	-- A renamed file's parent side lives at its old path.
+	if h.oldPath == vim.NIL then h.oldPath = nil end
+	assert(h.oldPath == nil or safe_path(h.oldPath), 'Unsafe path')
 	assert(h.start >= 1 and h.line >= h.start and type(h.patch) == 'string', 'Invalid hunk')
 end
 
@@ -263,7 +270,8 @@ local function overview(s, refresh)
 		local width = api.nvim_win_get_width(s.right)
 		if h.path ~= file then
 			file = h.path
-			local value, color = style.row(width, h.status, file, style.stats(cm.hunks,file), 1, s.digits, {kind='file'})
+			local label = h.oldPath and (h.oldPath .. ' → ' .. file) or file
+			local value, color = style.row(width, h.status, label, style.stats(cm.hunks,file), 1, s.digits, {kind='file'})
 			lines[#lines+1],colors[#lines+1]=value,color
 			s.rows[#lines]=h.index
 			first=first or #lines
@@ -276,6 +284,20 @@ local function overview(s, refresh)
 	for _, item in ipairs(cm.skipped or {}) do
 		lines[#lines+1] = style.fit(' ⊘  ' .. item.path .. ' · ' .. item.reason .. ', not reviewable', api.nvim_win_get_width(s.right))
 		colors[#lines] = 'PiIdeReviewMeta'
+	end
+	-- A merge is reviewed against its first parent; the commits it brought in
+	-- are listed for context, not stepped through.
+	if cm.merge and type(cm.merged) == 'table' then
+		local width = api.nvim_win_get_width(s.right)
+		vim.list_extend(lines, { '', (' Merges %d commit%s'):format(cm.mergedCount or #cm.merged, (cm.mergedCount or #cm.merged) == 1 and '' or 's') })
+		colors[#lines] = 'PiIdeReviewMeta'
+		for i, m in ipairs(cm.merged) do
+			if i > 20 then break end
+			lines[#lines+1] = style.fit('   ' .. short(m.oid) .. '  ' .. m.subject, width)
+			colors[#lines] = { marks = { { 3, 11, 'PiIdeReviewMeta' } } }
+		end
+		local more = (cm.mergedCount or #cm.merged) - math.min(20, #cm.merged)
+		if more > 0 then lines[#lines+1] = ('   … %d more'):format(more); colors[#lines] = 'PiIdeReviewMeta' end
 	end
 	vim.list_extend(lines, {'', #cm.hunks > 0 and ' Preview only · Enter opens a hunk' or ' No reviewable text changes in this commit', ' Q restores ' .. s.origin})
 	fill(s.summary,lines,colors)

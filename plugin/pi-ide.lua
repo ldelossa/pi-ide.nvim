@@ -36,7 +36,7 @@ vim.api.nvim_create_user_command("PiWalkJump", function(opts)
 	if not ok then vim.notify(type(err) == "table" and err.message or tostring(err), vim.log.levels.WARN) end
 end, { nargs = 1 })
 vim.api.nvim_create_user_command("PiWalkDismiss", function() require("pi-ide.navigation").dismiss() end, {})
-for name, action in pairs({ PiWalkPeek = "peek", PiWalkExplain = "explain" }) do
+for name, action in pairs({ PiWalkPeek = "peek", PiWalkExplain = "explain", PiWalkMore = "more" }) do
 	local function run()
 		local ok, result = pcall(require("pi-ide.navigation")[action])
 		if not ok then

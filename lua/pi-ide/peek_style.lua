@@ -5,6 +5,9 @@ local ns = api.nvim_create_namespace("pi-ide-peek-syntax")
 local defaults = {
 	down = "j", up = "k", scroll_down = "<C-d>", scroll_up = "<C-u>",
 	switch = "<leader>l", next = "<Tab>", prev = "<S-Tab>", dismiss = "q", finish = "Q",
+	-- Expand or collapse the latest explanation card in Pi (like its Ctrl+O):
+	-- more in the peek, source_more anywhere during a tour.
+	more = "<C-o>", source_more = "<M-o>",
 }
 
 function M.keys()
@@ -48,6 +51,7 @@ function M.footer(view, list_side, width)
 		hint(note and pair(k.prev, k.next) or pair(k.down, k.up), "Move")
 		hint(label(k.switch), note and "List" or "Note")
 		hint(note and "j/k" or pair(k.scroll_up, k.scroll_down), "Scroll")
+		hint(label(k.more), "More in Pi")
 		hint("C-w k", "Source")
 	end
 	return #out > 0 and out or " "

@@ -154,7 +154,8 @@ local function enter(tour, index, origin)
 		fail(("Stop %d: %s. Choose another stop explicitly with :PiWalkJump N."):format(index, reason))
 	end
 	active = tour
-	tour.index, tour.visible = index, false
+	-- A new stop starts without Pi's progress text.
+	tour.index, tour.visible, tour.progress = index, false, nil
 	local shown = false
 	if tour.show_notes then
 		shown = peek.show(win, tour, jump, hidden)
@@ -177,6 +178,29 @@ jump = function(index, client)
 end
 
 M.jump = jump
+
+-- Ask Pi to expand or collapse its latest explanation card.
+function M.more()
+	local tour = active
+	if not tour then fail("No active walkthrough for this session") end
+	require("pi-ide.server.init").send_notification(tour.client, "code_review_explanation", { id = tour.id })
+end
+
+-- During a tour, keys.source_more (Alt-o) works from any window, unless the
+-- user already maps that key globally.
+local source_more
+local function source_key(on)
+	if on and not source_more then
+		local key = require("pi-ide.peek_style").keys().source_more
+		if key and vim.fn.maparg(key, "n") == "" then
+			vim.keymap.set("n", key, function() pcall(M.more) end, { desc = "Pi walkthrough: more in Pi" })
+			source_more = key
+		end
+	elseif not on and source_more then
+		pcall(vim.keymap.del, "n", source_more)
+		source_more = nil
+	end
+end
 
 function M.explain()
 	local tour = active
@@ -217,6 +241,7 @@ function M.start(params, client)
 	end
 	enter({ id = params.id, title = params.title, stops = params.stops, show_notes = params.show_notes,
 		client = client, sync = params.expectedRevision ~= nil }, 1, "pi")
+	source_key(true)
 end
 
 function M.move(action, client)
@@ -224,6 +249,7 @@ function M.move(action, client)
 	if not tour or (client and client.id ~= tour.client.id) then fail("No active walkthrough for this session") end
 	if action == "end" then
 		active = nil
+		source_key(false)
 		M.dismiss()
 		publish(tour, client and "pi" or "editor", "end")
 		return true
@@ -235,9 +261,22 @@ function M.move(action, client)
 	return true
 end
 
+-- Pi's progress for the current stop (what it is preparing, or a failure),
+-- shown in the peek note header. Accepted only for the open stop.
+function M.progress(client, params)
+	local tour = active
+	if not tour or not client or tour.client.id ~= client.id or tour.id ~= params.id or tour.index ~= params.index then return false end
+	local text = params.progress
+	assert(type(text) == 'string' and #text <= 120 and not text:find('[%c]'), 'Invalid walkthrough progress')
+	tour.progress = text ~= '' and text or nil
+	peek.refresh_header()
+	return true
+end
+
 function M.disconnect(client_id)
 	if not active or (client_id and active.client.id ~= client_id) then return end
 	active = nil
+	source_key(false)
 	M.dismiss()
 end
 

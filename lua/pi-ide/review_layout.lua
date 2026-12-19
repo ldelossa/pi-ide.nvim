@@ -86,11 +86,12 @@ end
 
 local function comparison(s, h)
 	local commit = s.scope(h.ci)
-	local key = commit.parent .. ':' .. h.path
-	local parent, fresh = s.ensure('parent', { path = h.path, revision = commit.parent, label = 'Parent · ' .. vim.fn.fnamemodify(h.path, ':t'), readonly = true })
+	local old = h.oldPath or h.path
+	local key = commit.parent .. ':' .. old
+	local parent, fresh = s.ensure('parent', { path = old, revision = commit.parent, label = 'Parent · ' .. vim.fn.fnamemodify(old, ':t'), readonly = true })
 	s.parent = parent
 	if fresh or s.parent_key ~= key then
-		local lines = h.status == 'A' and { '' } or checkout.parent_lines(s.git.root, commit.parent, h.path)
+		local lines = h.status == 'A' and { '' } or checkout.parent_lines(s.git.root, commit.parent, h.oldPath or h.path)
 		owned.set_lines(s.parent, lines)
 		s.parent_key = key
 	end
@@ -99,7 +100,7 @@ local function comparison(s, h)
 	owned.syntax(s.before, h.path)
 	local before = vim.wo[s.before]
 	before.number, before.relativenumber = s.number, false
-	style.header(s.before,'Parent · '..vim.fn.fnamemodify(h.path,':t'),commit.parent:sub(1,8)..' · '..(h.status=='A' and 'absent' or 'read only'))
+	style.header(s.before,'Parent · '..vim.fn.fnamemodify(h.oldPath or h.path,':t'),commit.parent:sub(1,8)..' · '..(h.status=='A' and 'absent' or 'read only'))
 	s.saved = {}
 	for _, opt in ipairs(options) do s.saved[opt] = vim.wo[s.right][opt] end
 	for _, win in ipairs({ s.before, s.right }) do

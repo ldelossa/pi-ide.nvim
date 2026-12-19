@@ -71,11 +71,27 @@ local function location(stop)
 	return ("%s:%d"):format(vim.fn.fnamemodify(stop.path, ":t"), stop.line)
 end
 
-local function render(view)
+-- The note header; tour.progress (what Pi is preparing, or what failed) sits
+-- at its right edge.
+local function header(view)
 	local tour = view.tour
 	local stop = tour.stops[tour.index]
 	local title = ("Stop %d/%d"):format(tour.index, #tour.stops)
-	note_pane.render(view.note, view.note_buf, stop.note, title, location(stop))
+	note_pane.render(view.note, view.note_buf, nil, title, location(stop))
+	if tour.progress then
+		vim.wo[view.note].winbar = vim.wo[view.note].winbar .. "%=" .. section("Comment", tour.progress:gsub("%%", "%%%%") .. " ")
+	end
+end
+
+function M.refresh_header()
+	if current and api.nvim_win_is_valid(current.note) then header(current) end
+end
+
+local function render(view)
+	local tour = view.tour
+	local stop = tour.stops[tour.index]
+	note_pane.content(view.note_buf, stop.note)
+	header(view)
 	vim.wo[view.list].winbar = section("WinBarTitle", ("%s (%d)"):format(tour.title, #tour.stops))
 	api.nvim_win_set_cursor(view.list, { tour.index, 0 })
 	api.nvim_win_set_cursor(view.note, { 1, 0 })
@@ -156,6 +172,7 @@ local function mappings(view)
 		if index == view.tour.index then M.close() else jump(view, index) end
 	end)
 	for _, buf in ipairs({ list, note }) do
+		map(buf, { k.more }, function() require("pi-ide.navigation").more() end)
 		map(buf, { k.dismiss }, M.close)
 		map(buf, { k.finish }, function() require("pi-ide.navigation").move("end") end)
 		map(buf, { k.next }, move(1))

@@ -88,6 +88,12 @@ Server, walkthrough and local commit-review commands are installed.
 `:PiWalkExplain`        Ask Pi to explain the current stop again without
                         moving or recording another visit.
 
+                                                                 *:PiWalkMore*
+`:PiWalkMore`           Expand or collapse the latest explanation card in
+                        Pi. CTRL-O in the peek; <M-o> anywhere during a tour
+                        unless already mapped (peek.keys.more/source_more).
+                        The peek header shows Pi's progress for the stop.
+
                                                                   *:PiWalkEnd*
 `:PiWalkEnd`            End the active walkthrough.
 
@@ -122,8 +128,8 @@ dismiss, peek, status and end.
 A separate reveal dismisses the peek without advancing the tour.
 `:PiWalkPeek` reopens it and moves focus to the stop list.
 
-Map <Plug>(PiWalkNext), <Plug>(PiWalkPrev), <Plug>(PiWalkEnd), <Plug>(PiWalkPeek)
-or <Plug>(PiWalkExplain) to your preferred keys.
+Map <Plug>(PiWalkNext), <Plug>(PiWalkPrev), <Plug>(PiWalkEnd), <Plug>(PiWalkPeek),
+<Plug>(PiWalkExplain) or <Plug>(PiWalkMore) to your preferred keys.
 Pi settings control reveal permission and note placement.
 
                                                                     *:PiReview*

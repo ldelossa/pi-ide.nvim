@@ -210,6 +210,10 @@ function M.content(s, ci, now, width)
 			end
 		end
 	end
+	if c.merge then
+		local count = c.mergedCount or (type(c.merged) == 'table' and #c.merged) or 0
+		field('Merge', ('first-parent diff · brings in %d commit%s'):format(count, count == 1 and '' or 's'), ' · brings in')
+	end
 	local checked = s.git and s.git.head == c.oid
 	field('State', checked and 'checked out' or 'preview, not checked out',
 		checked and { 'checked out', 'PiIdeReviewHintAdded' } or 'preview, not checked out')
@@ -229,6 +233,23 @@ function M.content(s, ci, now, width)
 	for i, line in ipairs(flowed) do
 		lines[#lines + 1] = line
 		if code[i] then marks[#marks + 1] = { #lines, 0, #line, 'PiIdeReviewHintCode' } end
+	end
+	-- The commits a merge brought in, after the message.
+	if c.merge and type(c.merged) == 'table' and #c.merged > 0 then
+		rule()
+		for i, m in ipairs(c.merged) do
+			if i > 20 then break end
+			local hash = m.oid:sub(1, 8) .. '  '
+			local subject = m.subject
+			if display(hash .. subject) > width then subject = vim.fn.strcharpart(subject, 0, math.max(1, width - display(hash) - 1)) .. '…' end
+			lines[#lines + 1] = hash .. subject
+			marks[#marks + 1] = { #lines, 0, #hash, 'PiIdeReviewHintSubtle' }
+		end
+		local more = (c.mergedCount or #c.merged) - math.min(20, #c.merged)
+		if more > 0 then
+			lines[#lines + 1] = ('… %d more'):format(more)
+			marks[#marks + 1] = { #lines, 0, #lines[#lines], 'PiIdeReviewHintSubtle' }
+		end
 	end
 	return lines, marks, c.subject, ('%s · %d/%d'):format(c.oid:sub(1, 8), ci, #s.commits)
 end

@@ -92,10 +92,14 @@ Walkthrough commands work while a connected Pi session has a tour open:
 - `:PiWalkNext` and `:PiWalkPrev` move one stop.
 - `:PiWalkJump 4` goes directly to stop 4, for example when stop 3 is no longer valid.
 - `:PiWalkExplain` asks Pi to explain the current stop again without navigating.
+- `:PiWalkMore` expands or collapses the latest explanation card in Pi (like Pi's Ctrl+O).
+  In the peek it is `Ctrl-o`, and during a tour `Alt-o` works from any window unless you already map it
+  (`peek.keys.more` and `peek.keys.source_more` in `setup()`; `false` disables).
+- While Pi prepares the current stop's explanation, the peek note header shows "preparing explanation · Ns", or why it failed.
 - `:PiWalkEnd` ends the walk. `:PiWalkDismiss` closes the peek overlay and
   `:PiWalkPeek` reopens it at the current stop.
 - No global keys are mapped by default. Map `<Plug>(PiWalkNext)`, `<Plug>(PiWalkPrev)`,
-  `<Plug>(PiWalkEnd)`, `<Plug>(PiWalkExplain)`, or `<Plug>(PiWalkPeek)` to your preferred keys.
+  `<Plug>(PiWalkEnd)`, `<Plug>(PiWalkExplain)`, `<Plug>(PiWalkMore)`, or `<Plug>(PiWalkPeek)` to your preferred keys.
 
 When Pi requests editor notes, a glance-style peek opens over the code window.
 The right pane lists every stop in the tour; the left pane shows the current
