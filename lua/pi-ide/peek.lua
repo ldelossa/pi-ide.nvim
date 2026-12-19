@@ -173,6 +173,7 @@ local function mappings(view)
 	end)
 	for _, buf in ipairs({ list, note }) do
 		map(buf, { k.more }, function() require("pi-ide.navigation").more() end)
+		map(buf, { k.explain }, function() pcall(require("pi-ide.navigation").explain) end)
 		map(buf, { k.dismiss }, M.close)
 		map(buf, { k.finish }, function() require("pi-ide.navigation").move("end") end)
 		map(buf, { k.next }, move(1))

@@ -14,7 +14,7 @@ Both flows use `:w` in the proposal pane to accept and closing the diff to rejec
 With the current [Pi extension](https://github.com/ldelossa/pi-ide), you can also:
 
 - **Jump to a location.** Ask Pi to show you the line behind a test failure.
-- **Follow a walkthrough.** Move between stops with `:PiWalkNext` and `:PiWalkPrev`, or ask Pi to move.
+- **Follow a walkthrough.** Move between stops with `:PiWalk next` and `:PiWalk prev`, or ask Pi to move.
   Questions about the current stop do not advance the tour.
 - **Discuss unsaved code.** Pi can read a loaded file buffer without saving it, separately from a pending diff.
 - **Use attached language servers.** Pi can find definitions, references and callers, check indexing progress, and propose renames, code actions or formatting.
@@ -77,29 +77,29 @@ require("pi-ide").setup({
 
 ## Commands
 
-Server commands:
+Three commands, each with subcommands.
+Tab completion offers only what fits where you are: subcommands first, then that subcommand's arguments.
+While you type, a dim line above the command line describes the command, subcommand or argument under the cursor; set `setup({ command_hints = false })` to turn it off.
+Running a command without a subcommand prints its usage.
 
-`PiStart` - Start the MCP server on a random free port and write the lockfile.
+| Command | Subcommands |
+| --- | --- |
+| `:Pi` | `start` (server and lockfile), `stop` (close clients, reject open diffs), `status` (port, clients, lockfile) |
+| `:PiReview` | `next [unreviewed]`, `prev [unreviewed]`, `overview`, `commit N`, `jump N`, `mark`, `layout NAME\|next`, `nav`, `note`, `more`, `explain`, `help`, `end`, `recover` |
+| `:PiWalk` | `next`, `prev`, `jump N`, `peek` (show or hide), `explain`, `more`, `end` |
 
-`PiStop` - Stop the server, close all connected clients, and reject any open
-diffs.
+The verbs mean the same in both modes: `next`/`prev` move (`back` also works), `explain` regenerates the current hint or explanation (retry after a failure, resume after a model change), `more` expands or collapses the latest explanation card in Pi, and `end` ends.
 
-`PiStatus` - Open a floating window showing the server port, connected client
-count, and lockfile path.
+Walkthrough notes:
 
-Walkthrough commands work while a connected Pi session has a tour open:
-
-- `:PiWalkNext` and `:PiWalkPrev` move one stop.
-- `:PiWalkJump 4` goes directly to stop 4, for example when stop 3 is no longer valid.
-- `:PiWalkExplain` asks Pi to explain the current stop again without navigating.
-- `:PiWalkMore` expands or collapses the latest explanation card in Pi (like Pi's Ctrl+O).
-  In the peek it is `Ctrl-o`, and during a tour `Alt-o` works from any window unless you already map it
-  (`peek.keys.more` and `peek.keys.source_more` in `setup()`; `false` disables).
+- `:PiWalk jump 4` goes directly to stop 4, for example when stop 3 is no longer valid.
+- In the peek, `Ctrl-o` is `more` and `R` is `explain`; during a tour `Alt-o` works from any window unless you already map it
+  (`peek.keys.more`, `peek.keys.source_more` and `peek.keys.explain` in `setup()`; `false` disables).
 - While Pi prepares the current stop's explanation, the peek note header shows "preparing explanation · Ns", or why it failed.
-- `:PiWalkEnd` ends the walk. `:PiWalkDismiss` closes the peek overlay and
-  `:PiWalkPeek` reopens it at the current stop.
-- No global keys are mapped by default. Map `<Plug>(PiWalkNext)`, `<Plug>(PiWalkPrev)`,
-  `<Plug>(PiWalkEnd)`, `<Plug>(PiWalkExplain)`, `<Plug>(PiWalkMore)`, or `<Plug>(PiWalkPeek)` to your preferred keys.
+
+No global keys are mapped by default. These `<Plug>` maps run the matching subcommands:
+`<Plug>(PiReviewNext)`, `(PiReviewPrev)`, `(PiReviewNextUnreviewed)`, `(PiReviewPrevUnreviewed)`, `(PiReviewMark)`, `(PiReviewOverview)`, `(PiReviewExplain)`, `(PiReviewMore)`, `(PiReviewEnd)`,
+`<Plug>(PiWalkNext)`, `(PiWalkPrev)`, `(PiWalkEnd)`, `(PiWalkPeek)`, `(PiWalkExplain)` and `(PiWalkMore)`.
 
 When Pi requests editor notes, a glance-style peek opens over the code window.
 The right pane lists every stop in the tour; the left pane shows the current
@@ -177,6 +177,7 @@ Review navigation buffers provide these controls:
 | `E` | Hide or reopen the hunk hint |
 | `Ctrl-u` / `Ctrl-d` | Scroll the hint |
 | `Ctrl-o` | Expand or collapse the latest explanation card in Pi (like Pi's Ctrl+O) |
+| `R` | Regenerate the hint or explanation (retry after a failure, resume after a model change) |
 | `O` | Overview / return to the current hunk |
 | `?` | Show the keys for this pane |
 | `Q` | End and restore the checkout |
@@ -195,8 +196,8 @@ require('pi-ide').setup({ review = { keys = {
 } } })
 ```
 
-View actions are `open`, `next`, `back`, `next_unreviewed`, `back_unreviewed`, `mark`, `overview`, `details`, `note`, `nav`, `layout_next`, `layout_inline`, `layout_stacked`, `layout_split`, `pane_left`, `pane_right`, `scroll_down`, `scroll_up`, `help`, `explanation`, `quit`, and `copy` (inside the details popup).
-Source actions are `note`, `scroll_down`, `scroll_up`, `explanation`, `nav`, `layout_next`, `layout_inline`, `layout_stacked`, `layout_split` and `help`.
+View actions are `open`, `next`, `back`, `next_unreviewed`, `back_unreviewed`, `mark`, `overview`, `details`, `note`, `nav`, `layout_next`, `layout_inline`, `layout_stacked`, `layout_split`, `pane_left`, `pane_right`, `scroll_down`, `scroll_up`, `help`, `explanation` (the `more` key), `explain`, `quit`, and `copy` (inside the details popup).
+Source actions are `note`, `scroll_down`, `scroll_up`, `explanation`, `explain`, `nav`, `layout_next`, `layout_inline`, `layout_stacked`, `layout_split` and `help`.
 
 The review windows keep their contents.
 Navigation panes, the hint and popups use `winfixbuf`, so `:edit` or `:bnext` there fails instead of replacing the pane.
@@ -219,8 +220,8 @@ They use full-row `CursorLine` selection without a cell cursor; vertical motion 
 Existing Enter actions and `h`/`l` drawer pane switching are preserved.
 Source, parent diffs, explanation text and command input retain normal cursor behavior, and user cursor settings are restored when leaving menus.
 
-From source, use `:PiReview layout NAME`, `:PiReview nav`, `:PiReview note`, `:PiReview explanation` and `:PiReview help`.
-In the source, `Alt-e` hides or shows the hint, `Alt-d` / `Alt-u` scroll it and `Alt-o` expands the explanation in Pi, so the hint never needs focus; showing it never moves focus.
+From source, use `:PiReview layout NAME`, `:PiReview nav`, `:PiReview note`, `:PiReview more`, `:PiReview explain` and `:PiReview help`.
+In the source, `Alt-e` hides or shows the hint, `Alt-d` / `Alt-u` scroll it, `Alt-r` regenerates it and `Alt-o` expands the explanation in Pi, so the hint never needs focus; showing it never moves focus.
 Other buffer-local shortcuts are `<LocalLeader>rl`, `<LocalLeader>rn`, `<LocalLeader>re` and `<LocalLeader>r?`, plus `<LocalLeader>r1` through `r3` for layouts.
 Existing mappings are not replaced.
 The hint's footer lists the keys that work from the focused window: the source, a review pane, or the hint itself (`q` Hide, `Esc` Back).
@@ -429,7 +430,8 @@ Navigation checks the tour ID and connection revision before changing anything.
 Stale requests return the current snapshot without advancing the tour.
 Legacy clients receive only visit and end notifications.
 Each stop reports whether the editor showed the note and whether Pi or an editor action initiated the move.
-`:PiWalkExplain` sends the tour ID, stop index and negotiated revision in a separate `walkthrough_explain` notification to the same owner.
+`:PiWalk explain` sends the tour ID, stop index and negotiated revision in a separate `walkthrough_explain` notification to the same owner.
+`:PiReview explain` (and `R` / `Alt-r`) sends `code_review_explain { id }`; `:PiReview more` and `:PiWalk more` send `code_review_explanation { id }`.
 
 ### Diff Flow
 

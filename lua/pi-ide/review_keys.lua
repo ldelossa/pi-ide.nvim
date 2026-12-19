@@ -26,6 +26,7 @@ M.actions = {
 	{ 'scroll_up', '<C-u>', 'Scroll the hint up' },
 	{ 'help', '?', 'Show these keys' },
 	{ 'explanation', '<C-o>', 'Expand or collapse the explanation in Pi' },
+	{ 'explain', 'R', 'Regenerate the hint or explanation (retry, resume)' },
 	{ 'quit', 'Q', 'End the review and restore the checkout' },
 	-- Inside the commit details popup.
 	{ 'copy', 'c', 'Copy the commit hash (details popup)' },
@@ -36,6 +37,7 @@ M.source_actions = {
 	{ 'scroll_down', '<M-d>', 'Scroll the hint down' },
 	{ 'scroll_up', '<M-u>', 'Scroll the hint up' },
 	{ 'explanation', '<M-o>', 'Expand or collapse the explanation in Pi' },
+	{ 'explain', '<M-r>', 'Regenerate the hint or explanation (retry, resume)' },
 	{ 'nav', '<LocalLeader>rn', 'Show or hide navigation' },
 	{ 'layout_next', '<LocalLeader>rl', 'Next layout' },
 	{ 'layout_inline', '<LocalLeader>r1', 'Inline layout' },

@@ -8,6 +8,8 @@ local defaults = {
 	-- Expand or collapse the latest explanation card in Pi (like its Ctrl+O):
 	-- more in the peek, source_more anywhere during a tour.
 	more = "<C-o>", source_more = "<M-o>",
+	-- Regenerate the current stop's explanation (retry after a failure).
+	explain = "R",
 }
 
 function M.keys()
@@ -52,6 +54,7 @@ function M.footer(view, list_side, width)
 		hint(label(k.switch), note and "List" or "Note")
 		hint(note and "j/k" or pair(k.scroll_up, k.scroll_down), "Scroll")
 		hint(label(k.more), "More in Pi")
+		hint(label(k.explain), "Explain")
 		hint("C-w k", "Source")
 	end
 	return #out > 0 and out or " "

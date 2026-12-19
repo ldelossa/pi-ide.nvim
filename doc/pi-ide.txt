@@ -60,48 +60,31 @@ The default configuration is:
 ==============================================================================
 COMMANDS                                                      *pi-ide-commands*
 
-Server, walkthrough and local commit-review commands are installed.
+Three commands with subcommands. Completion offers subcommands first, then
+only that subcommand's arguments. While typing, a dim line above the command
+line describes the command, subcommand or argument (command_hints = false in
+setup() turns it off). A command without a subcommand prints its usage.
 
-                                                                     *:PiStart*
-`:PiStart`              Start the MCP server on a random free port and write
-                        the lockfile.
+                                                                         *:Pi*
+`:Pi {start|stop|status}`
+                        start: the MCP server on a random free port, and the
+                        lockfile. stop: close all clients and reject open
+                        diffs. status: port, connected clients, lockfile.
 
-                                                                      *:PiStop*
-`:PiStop`               Stop the server, close all connected clients, and
-                        reject any open diffs.
-
-                                                                    *:PiStatus*
-`:PiStatus`             Open a floating window showing the server port,
-                        connected client count, and lockfile path.
-
-                                                                  *:PiWalkNext*
-`:PiWalkNext`           Move to the next stop in the active Pi walkthrough.
-
-                                                                  *:PiWalkPrev*
-`:PiWalkPrev`           Move to the previous stop.
-
-                                                                  *:PiWalkJump*
-`:PiWalkJump {N}`       Jump to stop N. A missing location never advances
-                        the tour automatically.
-
-                                                              *:PiWalkExplain*
-`:PiWalkExplain`        Ask Pi to explain the current stop again without
-                        moving or recording another visit.
-
-                                                                 *:PiWalkMore*
-`:PiWalkMore`           Expand or collapse the latest explanation card in
-                        Pi. CTRL-O in the peek; <M-o> anywhere during a tour
-                        unless already mapped (peek.keys.more/source_more).
-                        The peek header shows Pi's progress for the stop.
-
-                                                                  *:PiWalkEnd*
-`:PiWalkEnd`            End the active walkthrough.
-
-                                                               *:PiWalkDismiss*
-`:PiWalkDismiss`        Close the peek overlay without changing stops.
-
-                                                                   *:PiWalkPeek*
-`:PiWalkPeek`           Reopen the peek overlay at the current stop.
+                                                                     *:PiWalk*
+`:PiWalk {sub}`         Control the active Pi walkthrough:
+                        next, prev (back)   move one stop
+                        jump {N}            go to stop N; a missing location
+                                            never advances the tour
+                        peek                show or hide the peek overlay
+                        explain             regenerate the stop's explanation
+                        more                expand or collapse the latest
+                                            explanation card in Pi
+                        end                 end the walkthrough
+                        In the peek CTRL-O is more and R is explain; <M-o>
+                        works anywhere during a tour unless already mapped
+                        (peek.keys.more/source_more/explain). The peek
+                        header shows Pi's progress for the stop.
 
 When Pi requests editor notes, a peek overlay lists every stop on the right and
 shows the current note on the left, pushing the code down instead of covering
@@ -122,23 +105,28 @@ Either:  <leader>l         Switch between the note and list.
 The shortcut footer follows setup({ peek = { keys = { ... } } }).
 Available keys: down, up, switch, scroll_up, scroll_down, next, prev,
 dismiss and finish. For example, set switch = "<leader>h".
-Only Pi starts tours. The Pi command /ide-walk accepts next, prev, jump N,
-dismiss, peek, status and end.
+Only Pi starts tours. In Pi, /ide-walk accepts explain and end.
 
 A separate reveal dismisses the peek without advancing the tour.
-`:PiWalkPeek` reopens it and moves focus to the stop list.
+:PiWalk peek reopens it and moves focus to the stop list.
 
-Map <Plug>(PiWalkNext), <Plug>(PiWalkPrev), <Plug>(PiWalkEnd), <Plug>(PiWalkPeek),
-<Plug>(PiWalkExplain) or <Plug>(PiWalkMore) to your preferred keys.
+<Plug> maps run the matching subcommands: <Plug>(PiWalkNext), (PiWalkPrev),
+(PiWalkEnd), (PiWalkPeek), (PiWalkExplain), (PiWalkMore), <Plug>(PiReviewNext),
+(PiReviewPrev), (PiReviewNextUnreviewed), (PiReviewPrevUnreviewed),
+(PiReviewMark), (PiReviewOverview), (PiReviewExplain), (PiReviewMore),
+(PiReviewEnd).
 Pi settings control reveal permission and note placement.
 
                                                                     *:PiReview*
-`:PiReview {action}`    Control a local commit review started from Pi with
+`:PiReview {sub}`       Control a local commit review started from Pi with
                         /ide-review BASE HEAD.
 
-Actions: next, back, next_unreviewed, back_unreviewed, jump N, commit N,
-mark, overview, help, end, recover.
-Presentation: layout {inline|stacked|split|next}, nav, note.
+Moving: next [unreviewed], prev [unreviewed] (back), jump N, commit N
+(0 is All changes), overview, mark.
+Presentation: layout {inline|stacked|split|next}, nav, note, help.
+Explanations: explain (regenerate; retry; resume after a model change; R in
+panes, <M-r> in the source) and more (expand the latest card in Pi).
+Other: end, recover.
 Opening a hunk can switch the shared checkout to a detached commit.
 End restores the original branch or commit only when it is safe.
 recover restores a checkout left on a review commit by an editor that exited
@@ -147,7 +135,8 @@ during a review; the next start suggests it. It never discards changes.
 Layouts: 1 inline (left tree), 2 stacked (parent above), 3 split (parent left).
 Stacked/split have docked commit/file/hunk selectors below the comparison.
 Navigator: L cycles inline -> stacked -> split; 1-3 select; N toggles navigation;
-E toggles the cached explanation; CTRL-U/D scrolls it; Q ends the review.
+E toggles the cached explanation; CTRL-U/D scrolls it; R regenerates it;
+Q ends the review.
 Menus (review selectors, overview chooser and walkthrough stop list) select
 whole rows with CursorLine and hide the cell cursor. j/k, arrows and mouse
 placement select rows; headings/separators are skipped where applicable.
@@ -176,8 +165,9 @@ Keys are configurable; a value is a key, a list of keys, or false: >lua
 View actions: open, next, back, next_unreviewed, back_unreviewed, mark,
 overview, details, note, nav, layout_next, layout_inline, layout_stacked,
 layout_split, pane_left, pane_right, scroll_down, scroll_up, help,
-explanation, quit, copy (details popup).
-Source actions: note, scroll_down, scroll_up, explanation, nav, layout_next,
+explanation (more), explain, quit, copy (details popup).
+Source actions: note, scroll_down, scroll_up, explanation, explain, nav,
+layout_next,
 layout_inline, layout_stacked, layout_split, help.
 
 Review windows keep their contents. Navigation panes, the hint and popups

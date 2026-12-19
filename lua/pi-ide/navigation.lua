@@ -2,6 +2,16 @@ local M = {}
 local active
 
 function M.active() return active ~= nil end
+-- Stops in the active tour (for :PiWalk jump completion).
+function M.total() return active and #active.stops or nil end
+-- What stop N is, for the command-line hint.
+function M.label(n)
+	local stop = active and n and active.stops[n]
+	if not stop then return nil end
+	local note = stop.note:gsub('%s+', ' ')
+	if #note > 60 then note = note:sub(1, 59) .. '…' end
+	return ('%s:%d · %s'):format(vim.fn.fnamemodify(stop.path, ':t'), stop.line, note)
+end
 local peek = require("pi-ide.peek")
 local selection = require("pi-ide.selection")
 local owned = require("pi-ide.owned_buffers")
@@ -133,6 +143,12 @@ function M.dismiss(client)
 	if active then active.dismiss_origin = nil end
 end
 
+-- :PiWalk peek: hide the peek when it is open, show it otherwise.
+function M.toggle_peek()
+	if not active then fail("No active walkthrough for this session") end
+	if peek.is_open() then M.dismiss() else M.peek() end
+end
+
 function M.matches(client, params, starting)
 	if not starting and active and active.client.id ~= client.id then fail("No active walkthrough for this session") end
 	if params.expectedRevision == nil then
@@ -151,7 +167,7 @@ local function enter(tour, index, origin)
 	local ok, win = pcall(reveal, stop)
 	if not ok then
 		local reason = type(win) == "table" and win.message or tostring(win)
-		fail(("Stop %d: %s. Choose another stop explicitly with :PiWalkJump N."):format(index, reason))
+		fail(("Stop %d: %s. Choose another stop explicitly with :PiWalk jump N."):format(index, reason))
 	end
 	active = tour
 	-- A new stop starts without Pi's progress text.

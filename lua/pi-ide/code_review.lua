@@ -331,7 +331,7 @@ local function bind_source(s)
 		nav = function() M.command('nav') end, layout_next = function() M.command('layout', 'next') end,
 		note = function() M.command('note') end,
 		scroll_down = function() notes.scroll('<C-e>') end, scroll_up = function() notes.scroll('<C-y>') end,
-		explanation = function() M.command('explanation') end,
+		explanation = function() M.command('explanation') end, explain = function() M.command('explain') end,
 		layout_inline = function() M.command('layout', 'inline') end, layout_stacked = function() M.command('layout', 'stacked') end,
 		layout_split = function() M.command('layout', 'split') end, help = function() M.command('help') end,
 	}
@@ -565,6 +565,13 @@ local function invoke(fn)
 end
 
 function M.command(action, n)
+	if action == 'explain' then
+		-- Pi regenerates the current hint or explanation (and resumes after a model change).
+		local s = active
+		if not s or not s.owner then vim.notify('No code review is open.', vim.log.levels.INFO) return end
+		require('pi-ide.server.init').send_notification(s.owner, 'code_review_explain', { id = s.id })
+		return
+	end
 	if action == 'explanation' then
 		-- Pi expands or collapses its latest explanation card.
 		local s = active
@@ -599,7 +606,7 @@ local labels = { overview = 'Review overview', tree = 'Review changes', commits 
 -- Keys that make sense in each review pane; the help popup lists the same set.
 pane_actions = {
 	common = { 'next', 'back', 'next_unreviewed', 'back_unreviewed', 'mark', 'overview', 'note', 'nav',
-		'layout_next', 'layout_inline', 'layout_stacked', 'layout_split', 'scroll_down', 'scroll_up', 'help', 'explanation', 'quit' },
+		'layout_next', 'layout_inline', 'layout_stacked', 'layout_split', 'scroll_down', 'scroll_up', 'help', 'explanation', 'explain', 'quit' },
 	tree = { 'open', 'details' }, commits = { 'open', 'details', 'pane_right' },
 	files = { 'open', 'details', 'pane_left', 'pane_right' }, hunks = { 'open', 'details', 'pane_left' }, overview = { 'open' },
 }
@@ -661,6 +668,7 @@ local function bind_view(s, buf, role)
 		scroll_up = function() notes.scroll('<C-y>') end,
 		help = function() show_help(s, role) end,
 		explanation = function() M.command('explanation') end,
+		explain = function() M.command('explain') end,
 		quit = function() M.command('end') end,
 		pane_left = function() shift(-1) end,
 		pane_right = function() shift(1) end,
@@ -813,6 +821,8 @@ local function start(client, p)
 end
 
 function M.active() return active ~= nil end
+-- Completion data for :PiReview commit/jump.
+function M._session() return active end
 -- Test hook: the active review's reviewed marks by stop index.
 function M._marks() return active and active.marks or {} end
 function M.source_window(win)
