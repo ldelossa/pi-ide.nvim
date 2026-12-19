@@ -155,7 +155,7 @@ Pi decides when to ask
 permission and whether to show the peek; there is no Neovim-side policy to keep
 in sync.
 
-## Local commit review (prototype)
+## Local commit review
 
 With the development Pi extension, use `/ide-review BASE HEAD` in Pi to review a local linear Git range.
 Both processes must use the same clean checkout.

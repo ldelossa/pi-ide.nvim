@@ -6,7 +6,7 @@ local tools = require("pi-ide.tools")
 
 local MCP_PROTOCOL_VERSION = "2024-11-05"
 local SERVER_NAME = "pi-ide-neovim"
-local SERVER_VERSION = "0.5.0"
+local SERVER_VERSION = "0.6.0"
 
 M.state = {
 	server = nil,
