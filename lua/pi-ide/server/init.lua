@@ -16,6 +16,46 @@ M.state = {
 	handlers = nil,
 }
 
+-- Long enough to finish typing a command such as `gd`, and shorter than Pi's
+-- three-second limit for review requests.
+local BLOCKED_GRACE_MS = 2000
+
+-- Neovim runs scheduled callbacks only once it stops waiting for a key, for
+-- example after `r` or at a hit-enter prompt. libuv timers still fire, so use
+-- one to answer a stuck request. Drop it too: the client has moved on, and a
+-- review must not open when the user finally presses a key.
+local function dispatch(client, message)
+	local done = false
+	local timer = assert(vim.uv.new_timer())
+	local function finish()
+		done = true
+		if not timer:is_closing() then
+			timer:stop()
+			timer:close()
+		end
+	end
+	vim.schedule(function()
+		if done then return end
+		finish()
+		M._handle_message(client, message)
+	end)
+	timer:start(BLOCKED_GRACE_MS, BLOCKED_GRACE_MS, function()
+		if done or not vim.api.nvim_get_mode().blocking then return end
+		local ok, request = pcall(vim.json.decode, message)
+		if not ok or type(request) ~= "table" or not request.id or not request.method then
+			-- Nobody is waiting for a reply. Leave it to the scheduled callback.
+			timer:stop()
+			return
+		end
+		finish()
+		M.send_response(client, request.id, nil, {
+			code = -32001,
+			message = "Neovim is waiting for a key, so this request was not run. Press Esc in Neovim, then try again.",
+			data = { reason = "editor_blocked", retryable = true },
+		})
+	end)
+end
+
 local function register_handlers()
 	M.state.handlers = {
 		["initialize"] = function(client)
@@ -54,7 +94,7 @@ function M.start(opts)
 		port_range = { min = 10000, max = 65535 },
 	}
 	local callbacks = {
-		on_message = function(client, message) M._handle_message(client, message) end,
+		on_message = dispatch,
 		on_connect = function(client)
 			logger.debug("server", "client connected:", client.id)
 		end,

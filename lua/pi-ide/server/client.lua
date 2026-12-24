@@ -36,7 +36,7 @@ end
 ---Process incoming data for a client
 ---@param client WebSocketClient The client object
 ---@param data string The incoming data
----@param on_message function Callback for complete messages: function(client, message_text)
+---@param on_message function Callback for complete messages, run in a libuv callback: function(client, message_text)
 ---@param on_close function Callback for client close: function(client, code, reason)
 ---@param on_error function Callback for errors: function(client, error_msg)
 ---@param auth_token string|nil Expected authentication token for validation
@@ -90,7 +90,7 @@ function M.process_data(client, data, on_message, on_close, on_error, auth_token
     client.buffer = client.buffer:sub(bytes_consumed + 1)
 
     if parsed_frame.opcode == frame.OPCODE.TEXT or parsed_frame.opcode == frame.OPCODE.BINARY then
-      vim.schedule(function() on_message(client, parsed_frame.payload) end)
+      on_message(client, parsed_frame.payload)
     elseif parsed_frame.opcode == frame.OPCODE.CLOSE then
       local code = 1000
       local reason = ""
