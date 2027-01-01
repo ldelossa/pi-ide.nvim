@@ -11,6 +11,14 @@ The original `openDiff` request stays open until you accept or reject the diff.
 Pi's optional `openReview` returns as soon as the tab opens, so Pi can read and revise your draft while you keep talking.
 Both flows use `:w` in the proposal pane to accept and closing the diff to reject.
 
+With pi-ide 0.8.0 or later, Pi presents changes one file at a time.
+A successful save wakes Pi to continue with the next file or confirm completion.
+To change direction **before saving**, use `:PiReplan` from either pane of a staged diff.
+Pi pauses the step and keeps the current draft, including your edits, in the current session.
+No file is saved or rolled back by Replan.
+If the draft changes while Pi is collecting it, it stays open so you can try again.
+Closing a diff normally discards it instead.
+
 With the current [Pi extension](https://github.com/ldelossa/pi-ide), you can also:
 
 - **Jump to a location.** Ask Pi to show you the line behind a test failure.
@@ -333,6 +341,10 @@ connection.
 
 `openReview` - Open a staged diff and reply as soon as it is ready.
 The `review_resolved` notification tells the originating client when the user accepts or rejects it.
+
+`parkReview` - When the caller opts into `allow_replan` on `openReview`, `:PiReplan` sends `review_replan` to that caller.
+The owner reads the draft and supplies its revision to park it without a save or rejection.
+A stale revision leaves the draft open.
 
 `refreshReview` - After Pi writes an accepted review, refresh its loaded, unchanged source buffer.
 Clients opt in with `refresh_after_save` on `openReview` and acknowledge the save with the original `tab_name`.

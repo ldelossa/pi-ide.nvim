@@ -278,6 +278,18 @@ or wider, the panes open side by side.
                         the diff to reject. Pi writes accepted contents;
                         Neovim does not.
 
+                                                              *:PiReplan*
+:PiReplan               In either staged diff pane, pause the step and park
+                        the draft in Pi without saving or discarding it.
+                        Already saved files are not rolled back. Use before
+                        :write. Parked text lasts only for this Pi session.
+                        Requires pi-ide 0.8.0 or later.
+
+                                                          *pi-ide-parkReview*
+`parkReview`            Close the owner's draft only if its revision still
+                        matches the snapshot held by Pi. A stale draft
+                        remains open. Neither case signals acceptance.
+
                                                        *pi-ide-refreshReview*
 `refreshReview`         Refresh a clean, unchanged source buffer after Pi
                         confirms the accepted review was written to disk.
@@ -346,6 +358,9 @@ without changing the walkthrough.
 
 `walkthrough_explain` requests an explanation of the current stop from
 the same client using the tour ID, stop index and optional revision.
+
+`review_replan` asks the client that opened the staged review to retain
+its draft before closing. The client opts in with allow_replan.
 
 `review_resolved` tells the client that opened a staged review whether the
 user accepted or rejected it. On acceptance, it includes the final contents.

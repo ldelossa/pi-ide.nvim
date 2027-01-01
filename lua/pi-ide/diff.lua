@@ -300,6 +300,15 @@ local function open_diff(params, client_id, on_result, staged)
 	pcall(vim.api.nvim_set_option_value, "winfixbuf", true, { scope = "local", win = new_win })
 
 	data.new_win = new_win
+	if staged and params.allow_replan then
+		for _, buf in ipairs({ original_buf, new_buf }) do
+			vim.api.nvim_buf_create_user_command(buf, "PiReplan", function()
+				if data.status == "pending" then data.on_result("REPLAN_REQUEST") end
+			end, { desc = "Pause Pi and keep this draft without saving it" })
+		end
+		vim.wo[new_win].winbar = label("Proposed", params.new_file_path)
+			.. " %= :w save   :PiReplan park   :tabclose discard "
+	end
 	setup_autocmds(tab_name)
 	data.status = "pending"
 end
@@ -334,6 +343,16 @@ end
 function M.get_draft(tab_name, client_id)
 	local data = owned_review(tab_name, client_id)
 	return revision(data.new_buf), draft_text(data)
+end
+
+-- Pi holds the matching draft before asking us to close. This operation
+-- must never emit a save or rejection, even when WinClosed fires.
+function M.park(tab_name, client_id, expected_revision)
+	local data = owned_review(tab_name, client_id)
+	if revision(data.new_buf) ~= expected_revision then return "DIFF_STALE" end
+	data.status = "parked"
+	M.cleanup(tab_name)
+	return "DIFF_PARKED"
 end
 
 function M.update(tab_name, content, client_id, expected_revision)

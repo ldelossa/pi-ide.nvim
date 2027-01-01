@@ -55,6 +55,7 @@ local diff_properties = {
 local diff_required = { "old_file_path", "new_file_path", "new_file_contents", "tab_name" }
 local review_properties = vim.tbl_extend("error", diff_properties, {
 	old_file_contents = { type = "string", description = "Snapshot for the original pane" },
+	allow_replan = { type = "boolean", description = "Caller can park the versioned draft on request" },
 	refresh_after_save = { type = "boolean", description = "Client will acknowledge successful disk writes with refreshReview" },
 })
 local review_required = vim.list_extend(vim.deepcopy(diff_required), { "old_file_contents" })
@@ -94,11 +95,27 @@ tools["openReview"] = {
 	handler = function(params, client)
 		require_params(params, review_required)
 		local revision = diff.open(params, client.id, function(status, text)
+			if status == "REPLAN_REQUEST" then
+				require("pi-ide.server.init").send_notification(client, "review_replan", { tab_name = params.tab_name })
+				return
+			end
 			local payload = { tab_name = params.tab_name, status = status }
 			if status == "FILE_SAVED" then payload.text = text end
 			vim.schedule(function() require("pi-ide.server.init").send_notification(client, "review_resolved", payload) end)
 		end, true)
 		return marker("DIFF_OPENED", revision)
+	end,
+}
+
+tools.parkReview = {
+	schema = {
+		description = "Close the caller's draft only if its version matches Pi's snapshot, without approving or rejecting it.",
+		inputSchema = input_schema({ tab_name = diff_properties.tab_name, expected_revision = { type = "string" } },
+			{ "tab_name", "expected_revision" }),
+	},
+	handler = function(params, client)
+		require_params(params, { "tab_name", "expected_revision" })
+		return marker(diff.park(params.tab_name, client.id, params.expected_revision))
 	end,
 }
 
